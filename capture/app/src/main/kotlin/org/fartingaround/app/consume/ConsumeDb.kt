@@ -1,6 +1,7 @@
 package org.fartingaround.app.consume
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -12,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /*
@@ -40,8 +43,21 @@ data class Feed(
 	val lastError: String? = null,
 	// Conditional-request state so an unchanged feed costs one 304.
 	val etag: String? = null,
-	val lastModified: String? = null
+	val lastModified: String? = null,
+	/**
+	 * One of the feeds you care most about: the Timeline's Favorites chip
+	 * shows only these, so a noisy feed can't bury them. Yours, not the
+	 * feed's: it stays on this phone and is never sent to the site.
+	 */
+	@ColumnInfo(defaultValue = "0") val favorite: Boolean = false
 )
+
+/**
+ * This feed as just fetched, keeping what you set on it yourself: when it was
+ * added and whether it's a favorite. A refresh rebuilds the row from the
+ * feed, so anything of yours has to be carried across here or it is lost.
+ */
+fun Feed.keepingYoursFrom(prev: Feed): Feed = copy(addedAt = prev.addedAt, favorite = prev.favorite)
 
 @Entity(
 	tableName = "items",
@@ -75,6 +91,7 @@ data class FeedWithCounts(
 	val siteUrl: String?,
 	val iconUrl: String?,
 	val enhanced: Boolean,
+	val favorite: Boolean,
 	val lastFetchedAt: Long?,
 	val lastError: String?,
 	val unread: Int,
@@ -93,7 +110,7 @@ interface FeedDao {
 	suspend fun get(url: String): Feed?
 
 	@Query(
-		"""SELECT f.url, f.title, f.siteUrl, f.iconUrl, f.enhanced, f.lastFetchedAt, f.lastError,
+		"""SELECT f.url, f.title, f.siteUrl, f.iconUrl, f.enhanced, f.favorite, f.lastFetchedAt, f.lastError,
 		   (SELECT COUNT(*) FROM items i WHERE i.feedUrl = f.url AND i.read = 0) AS unread,
 		   (SELECT COUNT(*) FROM items i WHERE i.feedUrl = f.url) AS total
 		   FROM feeds f ORDER BY f.title COLLATE NOCASE"""
@@ -106,6 +123,9 @@ interface FeedDao {
 	@Update
 	suspend fun update(feed: Feed)
 
+	@Query("UPDATE feeds SET favorite = :favorite WHERE url = :url")
+	suspend fun setFavorite(url: String, favorite: Boolean)
+
 	@Query("DELETE FROM feeds WHERE url = :url")
 	suspend fun delete(url: String)
 }
@@ -117,6 +137,14 @@ interface ItemDao {
 
 	@Query("SELECT * FROM items WHERE read = 0 ORDER BY publishedAt DESC LIMIT :limit")
 	fun unread(limit: Int = 500): Flow<List<Item>>
+
+	// The same two, from favorite feeds only. Filtered here rather than on the
+	// screen so a noisy feed can't fill the limit and push favorites out.
+	@Query("SELECT * FROM items WHERE feedUrl IN (SELECT url FROM feeds WHERE favorite = 1) ORDER BY publishedAt DESC LIMIT :limit")
+	fun favoritesTimeline(limit: Int = 500): Flow<List<Item>>
+
+	@Query("SELECT * FROM items WHERE read = 0 AND feedUrl IN (SELECT url FROM feeds WHERE favorite = 1) ORDER BY publishedAt DESC LIMIT :limit")
+	fun favoritesUnread(limit: Int = 500): Flow<List<Item>>
 
 	@Query("SELECT * FROM items WHERE feedUrl = :feedUrl ORDER BY publishedAt DESC")
 	fun forFeed(feedUrl: String): Flow<List<Item>>
@@ -156,6 +184,10 @@ interface ItemDao {
 	@Query("UPDATE items SET read = 1")
 	suspend fun markAllRead()
 
+	/** Mark read only what the Favorites view shows; the other feeds' items are left as they are. */
+	@Query("UPDATE items SET read = 1 WHERE feedUrl IN (SELECT url FROM feeds WHERE favorite = 1)")
+	suspend fun markFavoritesRead()
+
 	@Query("UPDATE items SET starred = :starred WHERE id = :id")
 	suspend fun setStarred(id: String, starred: Boolean)
 
@@ -173,13 +205,28 @@ interface ItemDao {
 	suspend fun prune(cutoff: Long)
 }
 
-@Database(entities = [Feed::class, Item::class], version = 1, exportSchema = true)
+@Database(entities = [Feed::class, Item::class], version = 2, exportSchema = true)
 abstract class ConsumeDb : RoomDatabase() {
 	abstract fun feeds(): FeedDao
 	abstract fun items(): ItemDao
 
 	companion object {
 		fun open(context: Context): ConsumeDb =
-			Room.databaseBuilder(context, ConsumeDb::class.java, "consume.db").build()
+			Room.databaseBuilder(context, ConsumeDb::class.java, "consume.db")
+				.addMigrations(MIGRATION_1_2)
+				.build()
+	}
+}
+
+/*
+ * Migrations. Each version's schema is in capture/app/schemas. A migration
+ * keeps what a phone already has: never drop and rebuild, which would lose
+ * every feed and saved item.
+ */
+
+/** 2: favorite feeds. Every feed starts as not a favorite. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+	override fun migrate(db: SupportSQLiteDatabase) {
+		db.execSQL("ALTER TABLE `feeds` ADD COLUMN `favorite` INTEGER NOT NULL DEFAULT 0")
 	}
 }

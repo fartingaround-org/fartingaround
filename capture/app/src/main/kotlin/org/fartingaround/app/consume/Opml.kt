@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
  * (from Feedly, NetNewsWire, anything). Flat: folders are read but ignored.
  */
 object Opml {
-	data class Outline(val xmlUrl: String, val title: String, val htmlUrl: String?)
+	data class Outline(val xmlUrl: String, val title: String, val htmlUrl: String?, val favorite: Boolean = false)
 
 	/**
 	 * A personal feed link (`…?token=…`) from a site that invited this
@@ -33,7 +33,19 @@ object Opml {
 		"secret", "sig", "signature", "password", "pass", "pw"
 	)
 
-	fun export(feeds: List<Feed>, ownerName: String? = null): String {
+	/**
+	 * A favorite feed is written as the OPML tag `category="favorite"`, which
+	 * other readers keep as a plain tag. Only a file the user exports for
+	 * themselves carries it (withFavorites): the backup to the site is
+	 * published as the blogroll, and which feeds you favor is yours.
+	 */
+	const val FAVORITE_TAG = "favorite"
+
+	/** Whether an outline's `category` attribute (comma-separated, slash-delimited) holds the favorite tag. */
+	fun isFavorite(category: String?): Boolean =
+		category?.split(',')?.any { it.trim().trim('/').equals(FAVORITE_TAG, ignoreCase = true) } == true
+
+	fun export(feeds: List<Feed>, ownerName: String? = null, withFavorites: Boolean = false): String {
 		val sb = StringBuilder()
 		sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
 		sb.append("""<opml version="2.0">""").append('\n')
@@ -45,6 +57,7 @@ object Opml {
 		for (f in feeds) {
 			sb.append("""    <outline type="rss" text="${esc(f.title)}" title="${esc(f.title)}" xmlUrl="${esc(f.url)}"""")
 			if (f.siteUrl != null) sb.append(""" htmlUrl="${esc(f.siteUrl)}"""")
+			if (withFavorites && f.favorite) sb.append(""" category="$FAVORITE_TAG"""")
 			sb.append(" />\n")
 		}
 		sb.append("  </body>\n</opml>\n")
@@ -61,7 +74,7 @@ object Opml {
 				val xmlUrl = p.getAttributeValue(null, "xmlUrl")
 				if (!xmlUrl.isNullOrBlank()) {
 					val title = p.getAttributeValue(null, "title") ?: p.getAttributeValue(null, "text") ?: xmlUrl
-					out += Outline(xmlUrl.trim(), title, p.getAttributeValue(null, "htmlUrl"))
+					out += Outline(xmlUrl.trim(), title, p.getAttributeValue(null, "htmlUrl"), isFavorite(p.getAttributeValue(null, "category")))
 				}
 			}
 			event = p.next()

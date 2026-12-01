@@ -23,11 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,7 +77,8 @@ import java.time.Instant
 // ── Timeline ────────────────────────────────────────────────────────────────
 
 /**
- * All items newest-first, or only unread. `feedUrl` narrows to one feed.
+ * All items newest-first, or only unread. `feedUrl` narrows to one feed;
+ * on the whole timeline, the Favorites chip narrows to the favorite feeds.
  * No ViewModel: the repository's Flows are the state, collected here.
  */
 @Composable
@@ -83,12 +87,14 @@ fun TimelineScreen(feedUrl: String? = null, starredOnly: Boolean = false, onOpen
 	val repo = context.captureApp.consume
 	val scope = rememberCoroutineScope()
 	var unreadOnly by rememberSaveable { mutableStateOf(feedUrl == null && !starredOnly) }
+	// Off by default, so the timeline looks as it always has until it's pressed.
+	var favoritesOnly by rememberSaveable { mutableStateOf(false) }
 
-	val flow = remember(feedUrl, starredOnly, unreadOnly) {
+	val flow = remember(feedUrl, starredOnly, unreadOnly, favoritesOnly) {
 		when {
 			starredOnly -> repo.starred()
 			feedUrl != null -> repo.itemsFor(feedUrl)
-			else -> repo.timeline(unreadOnly)
+			else -> repo.timeline(unreadOnly, favoritesOnly)
 		}
 	}
 	val items by flow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -97,6 +103,7 @@ fun TimelineScreen(feedUrl: String? = null, starredOnly: Boolean = false, onOpen
 	val titleOf = remember(feedTitles) { feedTitles.associate { it.url to it.title } }
 	val baseOf = remember(feedTitles) { feedTitles.associate { it.url to it.enhancedBase } }
 	val shown = if (feedUrl != null && unreadOnly) items.filter { !it.read } else items
+	val noFavorites = favoritesOnly && feedTitles.none { it.favorite }
 
 	// The side padding is on each part, not the whole screen, so a note's content can run edge to edge.
 	Column(Modifier.fillMaxSize()) {
@@ -110,7 +117,16 @@ fun TimelineScreen(feedUrl: String? = null, starredOnly: Boolean = false, onOpen
 				style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
 			)
 			if (!starredOnly) {
-				TextButton(onClick = { scope.launch { if (feedUrl != null) repo.markFeedRead(feedUrl) else repo.markAllRead() } }) { Text("Mark read") }
+				// Marks what's showing: one feed, the favorites, or everything.
+				TextButton(onClick = {
+					scope.launch {
+						when {
+							feedUrl != null -> repo.markFeedRead(feedUrl)
+							favoritesOnly -> repo.markFavoritesRead()
+							else -> repo.markAllRead()
+						}
+					}
+				}) { Text("Mark read") }
 				TextButton(enabled = !refreshing, onClick = { scope.launch { if (feedUrl != null) repo.refresh(feedUrl) else repo.refreshAll() } }) {
 					Text(if (refreshing) "…" else "Refresh")
 				}
@@ -120,12 +136,33 @@ fun TimelineScreen(feedUrl: String? = null, starredOnly: Boolean = false, onOpen
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
 				FilterChip(selected = unreadOnly, onClick = { unreadOnly = true }, label = { Text("Unread") })
 				FilterChip(selected = !unreadOnly, onClick = { unreadOnly = false }, label = { Text("All") })
+				// One press shows only the favorite feeds, Unread or All; another shows everything again.
+				if (feedUrl == null) {
+					Spacer(Modifier.width(8.dp))
+					FilterChip(
+						selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, label = { Text("Favorites") },
+						leadingIcon = {
+							Icon(
+								if (favoritesOnly) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+								contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)
+							)
+						}
+					)
+				}
 			}
 		}
 		if (shown.isEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-				Text(if (unreadOnly && !starredOnly) "All caught up." else "Nothing here yet.", style = MaterialTheme.typography.headlineSmall)
+				Text(
+					when {
+						noFavorites -> "No favorite feeds yet."
+						unreadOnly && !starredOnly -> "All caught up."
+						else -> "Nothing here yet."
+					},
+					style = MaterialTheme.typography.headlineSmall
+				)
 				if (feedTitles.isEmpty()) Muted("Add a feed on the Feeds tab, or import an OPML file.")
+				else if (noFavorites) Muted("Tap the heart beside a feed on the Feeds tab to make it a favorite.")
 			}
 		} else {
 			LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -309,6 +346,13 @@ fun FeedsScreen(onOpenFeed: (String) -> Unit) {
 							style = MaterialTheme.typography.bodySmall, color = c.pencil, maxLines = 1, overflow = TextOverflow.Ellipsis
 						)
 						Muted(if (f.lastError != null) "Error: ${f.lastError}" else "${f.unread} unread · ${f.total} items")
+					}
+					IconButton(onClick = { scope.launch { repo.setFavorite(f.url, !f.favorite) } }) {
+						Icon(
+							if (f.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+							contentDescription = if (f.favorite) "Remove from favorites" else "Add to favorites",
+							tint = if (f.favorite) c.wax else c.pencil
+						)
 					}
 					TextButton(onClick = { confirmRemove = f }) { Text("Remove", color = c.pencil, style = MaterialTheme.typography.labelMedium) }
 				}
