@@ -32,7 +32,10 @@ class ConsumeRepository(
 	val feeds: Flow<List<Feed>> get() = db.feeds().all()
 	val feedsWithCounts: Flow<List<FeedWithCounts>> get() = db.feeds().withCounts()
 	val unreadCount: Flow<Int> get() = db.items().unreadCount()
-	fun timeline(unreadOnly: Boolean): Flow<List<Item>> = if (unreadOnly) db.items().unread() else db.items().timeline()
+	fun timeline(unreadOnly: Boolean, favoritesOnly: Boolean = false): Flow<List<Item>> = when {
+		favoritesOnly -> if (unreadOnly) db.items().favoritesUnread() else db.items().favoritesTimeline()
+		else -> if (unreadOnly) db.items().unread() else db.items().timeline()
+	}
 	fun itemsFor(feedUrl: String): Flow<List<Item>> = db.items().forFeed(feedUrl)
 	fun starred(): Flow<List<Item>> = db.items().starred()
 	fun item(id: String): Flow<Item?> = db.items().observe(id)
@@ -56,7 +59,7 @@ class ConsumeRepository(
 	/** Add from OPML: no network — the first refresh fills the titles/items in. */
 	suspend fun subscribeFromOutline(o: Opml.Outline) {
 		if (db.feeds().get(o.xmlUrl) != null) return
-		db.feeds().upsert(Feed(url = o.xmlUrl, title = o.title, siteUrl = o.htmlUrl))
+		db.feeds().upsert(Feed(url = o.xmlUrl, title = o.title, siteUrl = o.htmlUrl, favorite = o.favorite))
 	}
 
 	suspend fun unsubscribe(url: String) {
@@ -79,7 +82,7 @@ class ConsumeRepository(
 				is FeedFetcher.Result.NotModified ->
 					db.feeds().update(feed.copy(lastFetchedAt = System.currentTimeMillis(), lastError = null))
 				is FeedFetcher.Result.Fetched -> {
-					val updated = feedFrom(feed.url, r.parsed, r.etag, r.lastModified).copy(addedAt = feed.addedAt)
+					val updated = feedFrom(feed.url, r.parsed, r.etag, r.lastModified).keepingYoursFrom(feed)
 					db.feeds().update(updated)
 					storeItems(updated, r.parsed)
 					dropWithdrawn(updated, r.parsed)
@@ -106,8 +109,13 @@ class ConsumeRepository(
 	suspend fun setStarred(id: String, starred: Boolean) = db.items().setStarred(id, starred)
 	suspend fun markFeedRead(url: String) = db.items().markFeedRead(url)
 	suspend fun markAllRead() = db.items().markAllRead()
+	suspend fun markFavoritesRead() = db.items().markFavoritesRead()
 
-	suspend fun exportOpml(): String = Opml.export(db.feeds().allOnce())
+	/** Favorites are yours alone: no site backup, since the backed-up list is published. */
+	suspend fun setFavorite(url: String, favorite: Boolean) = db.feeds().setFavorite(url, favorite)
+
+	/** A file you keep for yourself, so it keeps your favorites (and personal feed links). */
+	suspend fun exportOpml(): String = Opml.export(db.feeds().allOnce(), withFavorites = true)
 
 	/** Returns how many new feeds were added. */
 	suspend fun importOpml(xml: String): Int {
