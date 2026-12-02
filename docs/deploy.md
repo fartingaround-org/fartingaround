@@ -304,7 +304,8 @@ Check with `curl -sI https://fartingaround.fun | head -1`.
 - **Postgres mode:** `pg_dump` the `fartingaround` database (the existing
   `scripts/atlas-backup.sh` in outerspiralarm-web covers the whole cluster)
   plus a copy of `./data/objects`.
-- `data/objects/images/*/cache/` is derived and safe to leave out.
+- `data/objects/images/*/cache/` is derived and safe to leave out, and so is
+  each `*.poster.jpg` beside a video (a frame of the clip, remade on request).
 
 ## Testing locally against the live content
 

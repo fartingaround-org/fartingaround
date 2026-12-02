@@ -53,6 +53,12 @@ data class Story(
 	fun img(id: String, params: String) = local[id] ?: "$base/img/$id/$params$q"
 	fun audio(blockId: String) = local[blockId] ?: "$base/api/stories/$slug/audio/$blockId$q"
 	fun video(blockId: String) = local[blockId] ?: "$base/api/stories/$slug/video/$blockId$q"
+	/**
+	 * What a video block shows before it plays when it has no chosen poster: a
+	 * frame the site makes from the clip, or for a clip still on this phone the
+	 * file itself (Coil's video decoder takes a frame from it).
+	 */
+	fun videoPoster(blockId: String) = local[blockId] ?: "$base/api/stories/$slug/video/$blockId/poster$q"
 	fun r2(r: R2, width: Int) = "$base/media/${r.base}/w${r.widths.minByOrNull { kotlin.math.abs(it - width) } ?: r.widths.last()}.jpg$q"
 
 	data class Coords(val lat: Double, val lon: Double)

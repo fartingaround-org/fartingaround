@@ -8,6 +8,7 @@
 
 import { imageUrl } from '#lib/image.js';
 import { linkify } from '#lib/linkify.js';
+import { videoPosterPath } from '#lib/video-poster.js';
 
 /** @param {string} s */
 export function escapeHtml(s) {
@@ -99,8 +100,11 @@ export function storyToHtml(story, origin) {
 				);
 				break;
 			case 'video':
+				// Always a poster: the chosen one, else a frame of the clip. Without
+				// one, readers show their player's stock placeholder (on Android, a
+				// grey box with a play ring), since preload="none" fetches no frame.
 				parts.push(
-					`<p><video controls preload="none" src="${origin}/api/stories/${story.slug}/video/${b.id}"${b.posterImageId ? ` poster="${img(b.posterImageId)}"` : ''}></video></p>` +
+					`<p><video controls preload="none" src="${origin}/api/stories/${story.slug}/video/${b.id}" poster="${b.posterImageId ? img(b.posterImageId) : origin + videoPosterPath(story.slug, b.id)}"></video></p>` +
 						(b.caption ? `<p><em>${escapeHtml(b.caption)}</em></p>` : '')
 				);
 				break;

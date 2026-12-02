@@ -600,7 +600,15 @@ private fun VideoBlock(story: Story, b: Block.Video) {
 	var open by remember { mutableStateOf(false) }
 	Column {
 		Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(b.aspect ?: (16f / 9f)).clip(RoundedCornerShape(3.dp)).background(Color.Black).clickable { open = true }) {
-			b.posterImageId?.let { AsyncImage(model = story.img(it, "w=1200,q=82"), contentDescription = null, contentScale = ContentScale.Crop, colorFilter = imageFilter(), modifier = Modifier.fillMaxSize()) }
+			// The chosen poster, else a frame of the clip. With the clip's shape unknown
+			// the frame is fitted, not cropped, so an upright clip shows whole.
+			AsyncImage(
+				model = b.posterImageId?.let { story.img(it, "w=1200,q=82") } ?: story.videoPoster(b.id),
+				contentDescription = null,
+				contentScale = if (b.posterImageId != null || b.aspect != null) ContentScale.Crop else ContentScale.Fit,
+				colorFilter = imageFilter(),
+				modifier = Modifier.fillMaxSize()
+			)
 			Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White, modifier = Modifier.align(Alignment.Center).size(56.dp))
 		}
 		Caption(listOfNotNull(b.caption, fmtDuration(b.durationMs).takeIf { it.isNotBlank() }).joinToString(" · "))

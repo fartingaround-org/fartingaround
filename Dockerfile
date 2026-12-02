@@ -12,6 +12,8 @@ COPY . .
 RUN pnpm build && pnpm prune --prod --ignore-scripts
 
 FROM node:22-alpine
+# ffmpeg makes a poster frame for each video (src/lib/server/video-frame.js).
+RUN apk add --no-cache ffmpeg
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/build ./build
