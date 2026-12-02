@@ -154,6 +154,18 @@ image at 2000px. Examples:
 
 Both support HTTP Range.
 
+**Video posters.** A `video` block's `posterImageId`, when set, is the poster.
+Otherwise the site makes one from the clip (a JPEG, at most 1200px on its
+longest side) and serves it at:
+
+```
+{base}/api/stories/{slug}/video/{blockId}/poster
+```
+
+Show it before the video plays. It can 404 (a site without ffmpeg, a clip it
+can't read): fall back to a plain frame. Added 2026-12; the feeds'
+`content_html` uses it too.
+
 ### Private stories and personal feeds
 
 A site may give an invited member a personal feed URL carrying a token:

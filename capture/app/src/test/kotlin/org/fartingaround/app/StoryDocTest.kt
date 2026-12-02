@@ -118,6 +118,19 @@ class StoryDocTest {
 		assertEquals("https://example.org", s.base)
 	}
 
+	@Test fun aVideoWithoutAChosenPosterShowsAFrameOfTheClip() {
+		val s = Story.parse("""{"slug":"trip","blocks":[{"type":"video","id":"v1","mimeType":"video/mp4"}]}""", "https://example.org/")!!
+		assertEquals("https://example.org/api/stories/trip/video/v1/poster", s.videoPoster("v1"))
+		// A private story's poster carries the reader token, like its clip.
+		val p = Story.parse(
+			"""{"slug":"trip","private":true,"blocks":[{"type":"video","id":"v1"}]}""",
+			"https://example.org", feedUrl = "https://example.org/feed.json?token=t%20k"
+		)!!
+		assertEquals("https://example.org/api/stories/trip/video/v1/poster?token=t+k", p.videoPoster("v1"))
+		// A clip still on the phone: the file itself, for Coil to take a frame from.
+		assertEquals("file:///clip.mp4", s.copy(local = mapOf("v1" to "file:///clip.mp4")).videoPoster("v1"))
+	}
+
 	@Test fun theReaderSkipsWhatItDoesNotKnow() {
 		val s = Story.parse(
 			"""{"slug":"s","blocks":[{"type":"hologram","id":"h"},{"type":"text","body":"no id"},{"type":"text","id":"t","body":"kept"},"not a block"]}""",

@@ -2,7 +2,9 @@ package org.fartingaround.app.ui.consume
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -82,6 +84,9 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
 	}
 }
 
+/** One black pixel, stretched by WebView over a video that has no poster of its own. */
+private val blankPoster: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) } }
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ArticleWebView(html: String, baseUrl: String?, modifier: Modifier = Modifier) {
@@ -95,6 +100,7 @@ fun ArticleWebView(html: String, baseUrl: String?, modifier: Modifier = Modifier
 		body { margin: 0 16px 48px; color: ${hex(scheme.onBackground)}; font: 17px/1.55 Georgia, 'Noto Serif', serif; word-wrap: break-word; }
 		a { color: ${hex(c.wax)}; }
 		img, video, iframe { max-width: 100%; height: auto; border-radius: 3px; ${if (c.isAstro) "filter: sepia(1) saturate(4) hue-rotate(-45deg) brightness(.55);" else ""} }
+		video { width: 100%; max-height: 80vh; background: #000; }
 		blockquote { border-left: 2px solid ${hex(c.pencilSoft)}; margin: 1em 0; padding-left: 12px; color: ${hex(scheme.onSurfaceVariant)}; }
 		pre, code { font-family: ui-monospace, monospace; font-size: 14px; background: ${hex(scheme.surfaceVariant)}; }
 		pre { padding: 10px; overflow-x: auto; border-radius: 3px; }
@@ -114,6 +120,10 @@ fun ArticleWebView(html: String, baseUrl: String?, modifier: Modifier = Modifier
 				settings.useWideViewPort = true
 				settings.builtInZoomControls = false
 				setBackgroundColor(scheme.background.toArgb())
+				// A <video> with no poster: a plain black frame, not WebView's stock grey play ring.
+				webChromeClient = object : WebChromeClient() {
+					override fun getDefaultVideoPoster(): Bitmap? = blankPoster
+				}
 				webViewClient = object : WebViewClient() {
 					override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
 						// Taps on links go to the system browser; the WebView only ever shows our document.
