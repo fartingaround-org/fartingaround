@@ -61,17 +61,11 @@ export async function GET({ params, request, locals, url }) {
 
 	const story = await getStory(params.slug);
 	if (!story) return notFound('story_not_found', { slug: params.slug });
-	// Mirror the story page's behaviour: drafts visible to admin, hidden
-	// from the public. This is what was causing migrated videos to 404 on
-	// stories that hadn't been flipped from draft → published yet.
-	// Drafts: the admin, or the phone with its bearer token (it plays and transcribes its own clips).
+	// Drafts are for the admin, or the phone with its bearer token (it plays and
+	// transcribes its own clips). To anyone else a draft gets the same answer as a
+	// story that does not exist, so a guessed address cannot confirm there is one.
 	if (story.draft && !locals.isAdmin && !isCaptureRequest(request)) {
-		return notFound('story_is_draft', {
-			slug: params.slug,
-			hint:
-				'Story is still flagged as draft. Either flip "Draft" off in the ' +
-				'admin editor for this story, or sign in as admin to preview.'
-		});
+		return notFound('story_not_found', { slug: params.slug });
 	}
 	// Private stories: invited members only. Same answer as a missing story.
 	if (!isCaptureRequest(request) && !canReadStory(story, await viewerFor({ locals, request, url }))) {

@@ -7,13 +7,19 @@
  * the URL grammar the front-end already uses
  * (`/img/<id>/w=800,h=600,q=85,fit=cover,gravity=0.5x0.3`) keeps working.
  *
- * Widths are snapped to a fixed ladder and capped, so the set of variants an
- * image can ever have is bounded no matter what a URL asks for.
+ * Widths are snapped to a fixed ladder and sizes are capped, but height,
+ * quality and crop point are whatever a URL asks for, and /img is open to
+ * anyone. So the cache itself is capped: an image keeps at most
+ * MAX_CACHED_VARIANTS renditions on disk and the least recently made are
+ * dropped (lib/variant-cache.js). No URL can fill the disk.
  */
 
 import { randomBytes } from 'node:crypto';
+import { readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { getDb, nowIso } from './db.js';
-import { deletePrefix, extFromMime, getObjectStream, headObject, objectPath, putObject } from './objects.js';
+import { deleteObject, deletePrefix, extFromMime, getObjectStream, headObject, objectPath, putObject } from './objects.js';
+import { MAX_CACHED_VARIANTS, variantsToEvict } from '../variant-cache.js';
 
 const WIDTHS = [96, 160, 240, 320, 400, 480, 640, 720, 800, 960, 1200, 1280, 1440, 1600, 1800, 2000, 2400];
 const MAX_WIDTH = 2400;
@@ -106,10 +112,13 @@ export function parseVariant(params, accept = '') {
 		}
 	}
 	let w = kv.w ? snapWidth(Number(kv.w)) : undefined;
-	let h = kv.h ? Math.min(MAX_HEIGHT, Math.max(1, Math.round(Number(kv.h) / 8) * 8)) : undefined;
+	// A height that is not a positive number is no height at all (it used to
+	// become NaN and fail in the renderer).
+	const hAsked = Number(kv.h);
+	let h = Number.isFinite(hAsked) && hAsked > 0 ? Math.min(MAX_HEIGHT, Math.max(8, Math.round(hAsked / 8) * 8)) : undefined;
 	if (kv.w && w && Number(kv.w) > 0 && h) {
 		// keep the requested aspect when we snapped w
-		h = Math.min(MAX_HEIGHT, Math.max(8, Math.round(((Number(kv.h) / Number(kv.w)) * w) / 8) * 8));
+		h = Math.min(MAX_HEIGHT, Math.max(8, Math.round(((hAsked / Number(kv.w)) * w) / 8) * 8));
 	}
 	if (!w && !h) w = 2000;
 	const q = Math.min(95, Math.max(40, Number(kv.q) || 82));
@@ -233,6 +242,28 @@ async function render(image, v, key) {
 		default: img = img.jpeg({ quality: v.q, mozjpeg: true });
 	}
 	await putObject(key, await img.toBuffer());
+	await trimVariantCache(image.id, key);
+}
+
+/**
+ * Keep an image's cache folder within its cap, never removing the variant
+ * just written. Best-effort: a failure here must not fail the request.
+ * @param {string} id @param {string} justWritten  object key
+ */
+async function trimVariantCache(id, justWritten) {
+	try {
+		const dir = objectPath(`images/${id}/cache`);
+		const names = (await readdir(dir)).filter((n) => !n.endsWith('.part'));
+		if (names.length <= MAX_CACHED_VARIANTS) return;
+		const entries = await Promise.all(
+			names.map(async (name) => ({ name, mtimeMs: (await stat(path.join(dir, name)).catch(() => null))?.mtimeMs ?? 0 }))
+		);
+		for (const name of variantsToEvict(entries, path.basename(justWritten))) {
+			await deleteObject(`images/${id}/cache/${name}`);
+		}
+	} catch (e) {
+		console.warn('[img] cache trim failed', id, e instanceof Error ? e.message : e);
+	}
 }
 
 /**

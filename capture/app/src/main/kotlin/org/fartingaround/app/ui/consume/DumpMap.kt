@@ -25,6 +25,12 @@ import android.os.Looper
  * dump. Leaflet + OSM tiles in a WebView, the same approach as the website:
  * a native map SDK would be a lot of dependency for a handful of markers.
  * JavaScript is enabled only here, and the page is our own template.
+ *
+ * The story may come from anyone's feed, so nothing from it is written into
+ * the page as markup or script: the pins travel as JSON with `<` escaped (so
+ * a value cannot close the script element), the thumbnail is set as a style
+ * property instead of being spliced into HTML, and the mode is one of two
+ * fixed words.
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
@@ -38,17 +44,21 @@ fun DumpMap(story: Story, dump: Story.Block.Dump, modifier: Modifier = Modifier,
 			put("thumb", story.img(p.imageId, "w=96,h=96,fit=cover,q=70"))
 		})
 	}
+	// "<" as \u003c is the same string to JSON.parse and to JavaScript, but can
+	// no longer end the <script> element or start a comment inside it.
+	val stopsJson = data.toString().replace("<", "\\u003c")
+	val mode = if (dump.map == "path") "path" else "pins"
 	val line = "#%06X".format(0xFFFFFF and c.wax.toArgb())
 	val html = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>html,body,#m{margin:0;height:100%;background:#ddd}.pin{width:36px;height:36px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);background-size:cover;background-position:center}${if (c.isAstro) ".leaflet-tile{filter:grayscale(1) sepia(1) saturate(3) hue-rotate(-45deg) brightness(.35)}" else ""}</style>
 </head><body><div id="m"></div><script>
-const stops=$data, mode=${'"'}${dump.map}${'"'};
+const stops=$stopsJson, mode=${'"'}$mode${'"'};
 const map=L.map('m',{zoomControl:false,attributionControl:true});
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
 const pts=stops.map(s=>[s.lat,s.lon]);
-stops.forEach(s=>L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:'<div class="pin" style="background-image:url('+s.thumb+')"></div>',iconSize:[36,36],iconAnchor:[18,18]})}).addTo(map).on('click',()=>Android.open(s.i)));
+stops.forEach(s=>{const pin=document.createElement('div');pin.className='pin';pin.style.backgroundImage='url('+JSON.stringify(String(s.thumb))+')';L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:pin,iconSize:[36,36],iconAnchor:[18,18]})}).addTo(map).on('click',()=>Android.open(s.i));});
 if(mode==='path'&&pts.length>1)L.polyline(pts,{color:'$line',weight:3,dashArray:'6 6',opacity:.9}).addTo(map);
 map.fitBounds(L.latLngBounds(pts).pad(0.25),{maxZoom:15});
 </script></body></html>"""

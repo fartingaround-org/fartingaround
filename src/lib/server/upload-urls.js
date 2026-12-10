@@ -8,8 +8,8 @@
  *   PUT /api/upload/<key>?exp=<unix seconds>&sig=<hmac>
  *
  * The signature covers the key and the expiry, so a URL is good for exactly
- * one object for a short window, and nothing else. UPLOAD_SECRET (or a value
- * derived from ADMIN_PASSWORD) is the HMAC key. With UPLOAD_ORIGIN set, the
+ * one object for a short window, and nothing else. UPLOAD_SECRET (or, when it is unset,
+ * a random key kept in DATA_DIR/upload-secret) is the HMAC key. With UPLOAD_ORIGIN set, the
  * URL's host is that instead of the site's — see config.js.
  */
 

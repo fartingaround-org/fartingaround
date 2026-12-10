@@ -18,7 +18,7 @@ export const variables = defineEnvVars({
 	ADMIN_PASSWORD: { schema: optional, description: 'Password for /admin. Required at runtime.' },
 	CAPTURE_API_TOKEN: { schema: optional, description: 'Bearer token for the phone app (/api/drafts*). openssl rand -hex 32' },
 	/** Signs the short-lived PUT URLs handed to the phone app for large uploads. */
-	UPLOAD_SECRET: { schema: optional, description: 'Optional. HMAC secret for upload URLs; derived from ADMIN_PASSWORD when unset.' },
+	UPLOAD_SECRET: { schema: optional, description: 'Optional. HMAC secret for upload URLs; a random one is kept in DATA_DIR/upload-secret when unset.' },
 	/**
 	 * Where signed upload URLs point. Set this to a DNS-only hostname when the
 	 * site itself sits behind Cloudflare's proxy, whose 100 MB body limit would

@@ -2,7 +2,10 @@
  * Pre-render the common sizes of every image, so pages full of photos (dumps,
  * galleries) don't pay the first-view render cost. Run once after a migration:
  *
- *   curl -N -X POST -H "Cookie: admin=$ADMIN_PASSWORD" http://localhost:8406/admin/api/warm-images
+ *   curl -N -X POST -H "Cookie: admin=<your admin session cookie>" http://localhost:8406/admin/api/warm-images
+ *
+ * (The cookie is the session token your browser holds after signing in at
+ * /login, not the password.)
  *
  * Streams one line per image so you can watch it go; safe to re-run (already
  * rendered sizes are skipped).

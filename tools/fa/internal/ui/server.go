@@ -153,12 +153,42 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !strings.HasPrefix(o, "http://127.0.0.1") && !strings.HasPrefix(o, "http://localhost") {
+		if o := r.Header.Get("Origin"); o != "" && !localOrigin(o) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		h(w, r)
 	}
+}
+
+// localOrigin reports whether an Origin header names this machine: exactly
+// http://127.0.0.1 or http://localhost, with or without a port. A prefix test
+// is not enough, since http://127.0.0.1.example.com starts the same way.
+func localOrigin(o string) bool {
+	for _, base := range []string{"http://127.0.0.1", "http://localhost"} {
+		if o == base {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(o, base+":"); ok && rest != "" && strings.Trim(rest, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// safeSSHTarget refuses a server address ssh would read as an option
+// ("-oProxyCommand=…" runs a command on this computer) or that carries
+// whitespace or control characters.
+func safeSSHTarget(t string) bool {
+	if t == "" || strings.HasPrefix(t, "-") {
+		return false
+	}
+	for _, r := range t {
+		if r <= ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +226,10 @@ func (s *Server) hosts(w http.ResponseWriter, r *http.Request) {
 		}
 		h := in.Host
 		h.SSH, h.Name = strings.TrimSpace(h.SSH), strings.TrimSpace(h.Name)
+		if !safeSSHTarget(h.SSH) {
+			http.Error(w, "that is not a server address (user@host)", 400)
+			return
+		}
 		if h.Name == "" {
 			h.Name = h.SSH
 		}
@@ -649,7 +683,7 @@ func (s *Server) hostFrom(r *http.Request) *Host {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.findHost(r.URL.Query().Get("host"))
-	if h == nil {
+	if h == nil || !safeSSHTarget(h.SSH) {
 		return nil
 	}
 	cp := *h

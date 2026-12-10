@@ -4,8 +4,10 @@
  *  - init: open the database and apply migrations before the first request,
  *    so a schema problem fails the start instead of the first visitor.
  *  - handle: mark the request as admin if a valid `admin` cookie is present,
- *    and attach the signed-in reader (an invited contact) if there is one.
+ *    attach the signed-in reader (an invited contact) if there is one, and
+ *    keep everyone but the owner out of /admin (see lib/admin-guard.js).
  */
+import { adminGate } from '#lib/admin-guard.js';
 import { config } from '#lib/server/config.js';
 import { getDb } from '#lib/server/db.js';
 import { ADMIN_COOKIE, isAdminSession } from '#lib/server/admin-session.js';
@@ -51,6 +53,31 @@ export const handle = async ({ event, resolve }) => {
 		} catch (e) {
 			console.error('[readers] session lookup failed', e);
 		}
+	}
+
+	// The gate for the whole admin area: pages, form actions, data requests and
+	// endpoints alike. Nothing under /admin runs for anyone but the owner. (The
+	// redirect in admin/+layout.server.js is not enough by itself: form actions
+	// run before it, and a data request can skip it.)
+	const gate = adminGate({
+		routeId: event.route.id,
+		pathname: event.url.pathname,
+		method: event.request.method,
+		isAdmin: event.locals.isAdmin
+	});
+	if (gate === 'login') {
+		// A plain redirect response; SvelteKit turns it into the right answer for
+		// a client-side navigation's data request too.
+		return new Response(null, {
+			status: 303,
+			headers: { location: `/login?next=${encodeURIComponent(event.url.pathname)}`, 'cache-control': 'no-store' }
+		});
+	}
+	if (gate === 'deny') {
+		return new Response(JSON.stringify({ error: 'unauthorized' }), {
+			status: 401,
+			headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }
+		});
 	}
 	return resolve(event);
 };

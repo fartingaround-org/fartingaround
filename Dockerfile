@@ -23,9 +23,12 @@ COPY --from=build /app/db ./db
 COPY --from=build /app/scripts ./scripts
 RUN mkdir -p /data && chown -R node:node /data /app
 USER node
-# Behind a reverse proxy: trust its forwarded headers to work out the origin.
+# Behind a reverse proxy: trust its forwarded headers to work out the origin,
+# and the address it says the visitor came from (the last one it added), which
+# is what the /login attempt limit counts by.
 ENV PORT=3000 HOST=0.0.0.0 DATA_DIR=/data \
     PROTOCOL_HEADER=x-forwarded-proto HOST_HEADER=x-forwarded-host \
+    ADDRESS_HEADER=x-forwarded-for XFF_DEPTH=1 \
     BODY_SIZE_LIMIT=2G \
     MALLOC_ARENA_MAX=2
 EXPOSE 3000

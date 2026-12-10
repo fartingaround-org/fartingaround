@@ -195,6 +195,20 @@ export function toSlug(input) {
 
 
 /**
+ * The sky snapshot a visitor may be sent. The moon is the same for everyone,
+ * but the minute the sun rose and set is a position: with locations hidden
+ * those times stay with the author (blanked, not removed, so a reader that
+ * expects the fields still finds them).
+ * @param {import('#lib/types.js').AstroSnapshot} astro @param {unknown} precision
+ * @returns {import('#lib/types.js').AstroSnapshot}
+ */
+function publicAstro(astro, precision) {
+	if (precision !== 'hidden') return astro;
+	const { astronomicalDawn: _dawn, astronomicalDusk: _dusk, ...rest } = astro;
+	return { ...rest, sunrise: '', sunset: '' };
+}
+
+/**
  * The version of a story that visitors receive. Strips author-only data —
  * today that's the raw EXIF (GPS + time) kept on photo-dump photos, which
  * exists so a location can be applied from the editor later; a photo's
@@ -214,6 +228,7 @@ export function toSlug(input) {
 export function publicStory(story, precision) {
 	return {
 		...story,
+		...(story.astro ? { astro: publicAstro(story.astro, precision) } : {}),
 		coords: publicCoords(story.coords, precision),
 		// A place name passes through unless it is itself a precise position.
 		location: publicLocation(story.location, precision),

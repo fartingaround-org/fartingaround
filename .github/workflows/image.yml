@@ -34,6 +34,21 @@ jobs:
       # The tests use only Node itself and the site's own source.
       - run: node --test "tests/*.test.js"
 
+  # fa (tools/fa) is not in the image, so this does not hold the image up; it
+  # is here so a change that breaks fa shows on the same commit.
+  fa:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/fa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/fa/go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
   image:
     needs: test
     runs-on: ubuntu-latest

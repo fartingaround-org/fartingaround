@@ -1,6 +1,6 @@
 /**
  * The contact book: who the owner has let in, and the links that let them in.
- * Admin-only (checked in the admin layout). All rules live in
+ * Admin-only: hooks.server.js keeps everyone else out of /admin (lib/admin-guard.js). All rules live in
  * src/lib/server/readers.js.
  */
 import { fail } from '@sveltejs/kit';
