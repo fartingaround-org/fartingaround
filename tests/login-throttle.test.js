@@ -39,3 +39,53 @@ test('many addresses together hit the overall ceiling', () => {
 	assert.equal(t.check('fresh', 20).ok, false);
 	assert.equal(t.check('fresh', 15 * MIN + 10).ok, true);
 });
+
+// attempt() checks, judges and records in one step, so a burst of guesses that
+// all arrive before any is answered is still counted one at a time.
+test('a burst of simultaneous guesses gets only the per-address allowance', () => {
+	const t = createLoginThrottle({ perAddress: 5, overall: 50 });
+	const now = 1_000_000;
+	const results = Array.from({ length: 30 }, () => t.attempt({ address: 'a', correct: false, now }));
+	assert.equal(results.filter((r) => 'wrong' in r).length, 5, 'five are judged');
+	assert.equal(results.filter((r) => 'retryAfter' in r).length, 25, 'the rest are refused unjudged');
+	assert.equal(t.attempt({ address: 'a', correct: true, now }).ok, false, 'even the right password waits');
+});
+
+test('a browser that signed in before can sign in while strangers fill the overall ceiling', () => {
+	const t = createLoginThrottle({ perAddress: 5, overall: 10 });
+	const now = 1_000_000;
+	for (let i = 0; i < 10; i++) t.attempt({ address: `guesser-${i}`, correct: false, now });
+	assert.equal(t.attempt({ address: 'owner', correct: true, now }).ok, false, 'a new browser is refused');
+	assert.deepEqual(t.attempt({ address: 'owner', device: 'dev1', correct: true, now }), { ok: true });
+	assert.deepEqual(
+		t.attempt({ address: 'guesser-0', device: 'dev1', correct: true, now }),
+		{ ok: true },
+		'sharing a guesser\'s address does not matter either'
+	);
+});
+
+test('a trusted browser still gets only a few wrong guesses', () => {
+	const t = createLoginThrottle({ perAddress: 5, overall: 50, perDevice: 5 });
+	const now = 1_000_000;
+	for (let i = 0; i < 5; i++) assert.ok('wrong' in t.attempt({ address: 'a', device: 'dev1', correct: false, now }));
+	const blocked = t.attempt({ address: 'a', device: 'dev1', correct: true, now: now + MIN });
+	assert.equal(blocked.ok, false);
+	assert.equal('retryAfter' in blocked && blocked.retryAfter, 14 * 60);
+	assert.deepEqual(t.attempt({ address: 'a', device: 'dev1', correct: true, now: now + 15 * MIN }), { ok: true });
+});
+
+test('a trusted browser\'s wrong guesses do not count against its address or the ceiling', () => {
+	const t = createLoginThrottle({ perAddress: 5, overall: 5, perDevice: 5 });
+	const now = 1_000_000;
+	for (let i = 0; i < 5; i++) t.attempt({ address: 'a', device: 'dev1', correct: false, now });
+	assert.deepEqual(t.check('a', now), { ok: true });
+	assert.deepEqual(t.attempt({ address: 'b', correct: true, now }), { ok: true });
+});
+
+test('a right password on a trusted browser clears that browser\'s count', () => {
+	const t = createLoginThrottle({ perDevice: 5 });
+	const now = 1_000_000;
+	for (let i = 0; i < 4; i++) t.attempt({ address: 'a', device: 'dev1', correct: false, now });
+	assert.deepEqual(t.attempt({ address: 'a', device: 'dev1', correct: true, now }), { ok: true });
+	for (let i = 0; i < 5; i++) assert.ok('wrong' in t.attempt({ address: 'a', device: 'dev1', correct: false, now }));
+});
