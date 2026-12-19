@@ -182,6 +182,7 @@ fa backup [--to DIR]   consistent DB copy + all media as one tar, off the data v
 fa restore FILE        put a backup back (SQLite installs)
 fa env list|get|set|unset   edit .env safely; the file as it was stays beside it as .env.fa-backup
 fa token rotate        new phone-app token
+fa links               extra links at the top of the site: add NAME ADDRESS | remove NAME | move NAME POSITION
 ```
 
 Which image a deploy downloads is `FA_VERSION` in the server's `.env`
@@ -189,6 +190,26 @@ Which image a deploy downloads is `FA_VERSION` in the server's `.env`
 `edge` is every commit on `main`, and a version such as `0.2.0` stays on that
 release. An install whose compose file only builds, or one with `FA_BUILD=1`,
 is built on the server as before.
+
+### Links at the top
+
+Beside Stories, Map and Following a site can show links of its own: an Atlas
+on a subdomain, another site of yours.
+
+```
+fa links add Atlas https://atlas.example.org
+fa links add "Field notes" /stories?tag=notes   # a path on the site works too
+fa links                                         # what is there, in order
+fa links move "Field notes" 1
+fa links remove Atlas
+```
+
+Each change is written to `NAV_LINKS` in `.env` and the site is started again
+so it shows (`--no-restart` to save several first). Up to 12; the order is the
+order in the header. When they do not fit across the screen the last ones fold
+into a menu, so put the ones you want always in view first. In `fa ui` the
+same list is under Settings. On a server with several sites, `-s NAME` picks
+the site, as everywhere else.
 
 From the laptop: `fa --host tony@box deploy`. Set `FA_HOST` to skip the flag (`fa ui` picks it up as the first server).
 

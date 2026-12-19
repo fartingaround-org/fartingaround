@@ -1,9 +1,10 @@
 <script>
 	import '../app.css';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
 
-	/** @type {{ children: any, data: { site: Awaited<ReturnType<typeof import('#lib/server/settings.js').siteIdentity>>, isAdmin: boolean, reader: { displayName: string } | null, showFollowing: boolean } }} */
+	/** @type {{ children: any, data: { site: Awaited<ReturnType<typeof import('#lib/server/settings.js').siteIdentity>>, isAdmin: boolean, reader: { displayName: string } | null, showFollowing: boolean, navLinks: readonly import('#lib/nav-links.js').NavLink[] } }} */
 	let { children, data } = $props();
 
 	// The header draws a name like "example.org" with its ending set apart.
@@ -13,13 +14,85 @@
 		return dot > 0 ? { main: name.slice(0, dot), tld: name.slice(dot) } : { main: name, tld: '' };
 	});
 
-	const nav = $derived(
-		[
-			{ href: '/stories', label: 'Stories' },
-			{ href: '/map', label: 'Map' },
-			{ href: '/following', label: 'Following' }
-		].filter((item) => item.href !== '/following' || data.showFollowing)
-	);
+	// The site's own pages, then whatever the operator added with `fa links`.
+	const nav = $derived([
+		...[
+			{ href: '/stories', label: 'Stories', external: false },
+			{ href: '/map', label: 'Map', external: false },
+			{ href: '/following', label: 'Following', external: false }
+		].filter((item) => item.href !== '/following' || data.showFollowing),
+		...(data.navLinks ?? [])
+	]);
+
+	/** @param {{ href: string, external: boolean }} item */
+	const isActive = (item) => {
+		if (item.external) return false;
+		const path = item.href.split(/[?#]/)[0];
+		return page.url.pathname === path || (path !== '/' && page.url.pathname.startsWith(path + '/'));
+	};
+
+	// ── Links that do not fit ────────────────────────────────────────────────
+	// The header is one row. When the links are wider than the room beside the
+	// logo, the last ones fold into a menu behind a button, and come back out
+	// when there is room again. Widths are read off a hidden copy of the full
+	// row, so what is measured never depends on what is currently folded.
+	// Without scripts nothing folds: the row wraps onto a second line instead.
+	/** @type {HTMLElement | undefined} */
+	let navEl = $state();
+	/** @type {HTMLElement | undefined} */
+	let measureEl = $state();
+	/** How many links are shown in the row; null until measured (all of them). */
+	let fitCount = $state(/** @type {number | null} */ (null));
+	let menuOpen = $state(false);
+	const shown = $derived(Math.min(fitCount ?? nav.length, nav.length));
+	const folded = $derived(nav.slice(shown));
+
+	function fit() {
+		if (!navEl || !measureEl) return;
+		const gap = parseFloat(getComputedStyle(navEl).columnGap) || 0;
+		const widths = [...measureEl.querySelectorAll('.nav-link')].map((el) => Math.ceil(el.getBoundingClientRect().width));
+		const button = Math.ceil(measureEl.querySelector('.nav-toggle')?.getBoundingClientRect().width ?? 44);
+		// Account and Admin always stay in the row.
+		let room = navEl.clientWidth;
+		for (const el of navEl.querySelectorAll(':scope > .nav-link--icon')) room -= Math.ceil(el.getBoundingClientRect().width) + gap;
+		/** @param {number} n  width of the first n links side by side */
+		const row = (n) => widths.slice(0, n).reduce((sum, w) => sum + w, 0) + gap * Math.max(0, n - 1);
+		let n = widths.length;
+		if (row(n) > room) {
+			n--;
+			while (n > 0 && row(n) + gap + button > room) n--;
+		}
+		fitCount = n;
+	}
+
+	onMount(() => {
+		if (!navEl || !measureEl) return;
+		// The row's width changes with the window; the copy's with the fonts.
+		const ro = new ResizeObserver(fit);
+		ro.observe(navEl);
+		ro.observe(measureEl);
+		return () => ro.disconnect();
+	});
+	// Signing in adds Account or Admin to the row without resizing it.
+	$effect(() => {
+		void [nav.length, data.reader, data.isAdmin];
+		tick().then(fit);
+	});
+	$effect(() => {
+		if (!folded.length) menuOpen = false;
+	});
+	afterNavigate(() => { menuOpen = false; });
+
+	/** @param {KeyboardEvent} e */
+	function onKeydown(e) {
+		if (e.key !== 'Escape' || !menuOpen) return;
+		menuOpen = false;
+		/** @type {HTMLElement | null | undefined} */ (navEl?.querySelector('.nav-more > .nav-toggle'))?.focus();
+	}
+	/** @param {MouseEvent} e */
+	function onWindowClick(e) {
+		if (menuOpen && e.target instanceof Node && !navEl?.querySelector('.nav-more')?.contains(e.target)) menuOpen = false;
+	}
 
 	// Theme: follow the system unless the reader picks one. app.html applies a
 	// saved choice before paint; this only keeps the footer button in step.
@@ -53,6 +126,8 @@
 	<link rel="alternate" type="application/feed+json" title={`${data.site.name} (JSON Feed)`} href="/feed.json" />
 </svelte:head>
 
+<svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
+
 <div class="site">
 	<header class="site-header">
 		<a class="mark" href="/" aria-label={`${data.site.name} — home`}>
@@ -62,11 +137,29 @@
 			</span>
 		</a>
 
-		<nav class="site-nav" aria-label="Primary">
-			{#each nav as item}
-				{@const active = page.url.pathname === item.href || page.url.pathname.startsWith(item.href + '/')}
-				<a href={item.href} class="nav-link" class:active>{item.label}</a>
+		<nav class="site-nav" aria-label="Primary" bind:this={navEl}>
+			{#each nav.slice(0, shown) as item (item.href + item.label)}
+				<a href={item.href} class="nav-link" class:active={isActive(item)}>{item.label}</a>
 			{/each}
+			{#if folded.length}
+				<div class="nav-more">
+					<button
+						type="button" class="nav-toggle"
+						aria-expanded={menuOpen} aria-controls="nav-menu"
+						aria-label={shown === 0 ? 'Menu' : 'More pages'}
+						onclick={() => (menuOpen = !menuOpen)}
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+							{#if menuOpen}<path d="M6 6l12 12M18 6L6 18" />{:else}<path d="M4 7h16M4 12h16M4 17h16" />{/if}
+						</svg>
+					</button>
+					<div id="nav-menu" class="nav-menu" hidden={!menuOpen}>
+						{#each folded as item (item.href + item.label)}
+							<a href={item.href} class="nav-link" class:active={isActive(item)}>{item.label}</a>
+						{/each}
+					</div>
+				</div>
+			{/if}
 			{#if data.reader}
 				<a href="/account" class="nav-link nav-link--icon" class:active={page.url.pathname === '/account'}>
 					<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" /><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4" /></svg>
@@ -79,6 +172,11 @@
 					<span class="nav-label">Admin</span>
 				</a>
 			{/if}
+			<!-- Never seen or read: the full row, kept only to measure (see fit()). -->
+			<div class="nav-measure" aria-hidden="true" inert bind:this={measureEl}>
+				{#each nav as item (item.href + item.label)}<span class="nav-link">{item.label}</span>{/each}
+				<span class="nav-toggle"></span>
+			</div>
 		</nav>
 	</header>
 
@@ -138,7 +236,7 @@
 <style>
 	.site { display: grid; grid-template-rows: auto 1fr auto; min-height: 100dvh; }
 	.site-header {
-		display: flex; align-items: center; justify-content: space-between;
+		display: flex; align-items: center; justify-content: space-between; gap: 1.5rem;
 		padding: 1.4rem clamp(1rem, 4vw, 2.5rem);
 		max-width: 80rem; width: 100%; margin: 0 auto;
 	}
@@ -167,7 +265,40 @@
 		.mark-text { display: none; }
 	}
 
-	.site-nav { display: flex; gap: 1.5rem; }
+	/* The row takes whatever the logo leaves. It may wrap only until the
+	   script has measured it (or for good, without scripts); after that the
+	   links that do not fit are behind the menu button. */
+	.site-nav {
+		display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem 1.5rem;
+		flex: 1 1 0; min-width: 0; position: relative;
+	}
+	.nav-link { white-space: nowrap; }
+	.nav-measure {
+		position: absolute; top: 0; left: 0; display: flex; flex-wrap: nowrap;
+		width: max-content; visibility: hidden; pointer-events: none; height: 0; overflow: hidden;
+	}
+	.nav-measure > * { flex: none; }
+	.nav-more { position: relative; display: flex; align-items: center; }
+	.nav-toggle {
+		display: inline-flex; align-items: center; justify-content: center;
+		width: 44px; height: 44px; margin: -12px 0; padding: 0; flex: none;
+		color: var(--color-pencil); background: transparent; border: 0; border-radius: 4px; cursor: pointer;
+	}
+	.nav-toggle:hover, .nav-toggle[aria-expanded='true'] { color: var(--color-ink); }
+	.nav-toggle svg { width: 22px; height: 22px; }
+	.nav-menu {
+		position: absolute; top: calc(100% + 14px); right: 0; z-index: 30;
+		display: grid; min-width: 12rem; max-width: min(20rem, 90vw); padding: 0.35rem 0;
+		background: var(--color-paper); border: 1px solid var(--color-pencil-soft); border-radius: 4px;
+		box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+	}
+	.nav-menu[hidden] { display: none; }
+	.nav-menu .nav-link {
+		display: flex; align-items: center; min-height: 44px; padding: 0 1rem;
+		overflow: hidden; text-overflow: ellipsis;
+	}
+	.nav-menu .nav-link:hover { background: var(--color-paper-deep); }
+	.nav-menu .nav-link.active::after { left: 0; right: auto; top: 10px; bottom: 10px; width: 2px; height: auto; }
 	.nav-link {
 		font-family: var(--font-mono);
 		font-size: 0.78rem;
@@ -234,12 +365,16 @@
 		.mark { min-height: 44px; }
 		.mark-logo { width: 38px; }
 		.site-nav { gap: 0; }
+		.nav-toggle { margin: 0; }
+		.nav-menu { top: 100%; }
 		.nav-link {
 			display: inline-flex; align-items: center;
 			min-height: 44px; padding: 0 0.4rem;
 			font-size: 0.72rem; letter-spacing: 0.08em;
 		}
 		.nav-link.active::after { left: 0.4rem; right: 0.4rem; bottom: 8px; }
+		.nav-menu .nav-link { padding: 0 1rem; }
+		.nav-menu .nav-link.active::after { left: 0; right: auto; top: 10px; bottom: 10px; }
 		.nav-link--icon { min-width: 40px; padding: 0; justify-content: center; }
 		.nav-icon { display: block; width: 22px; height: 22px; }
 		.nav-label {

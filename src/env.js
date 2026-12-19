@@ -27,5 +27,7 @@ export const variables = defineEnvVars({
 	UPLOAD_ORIGIN: { schema: optional, description: 'Optional. e.g. https://upload.example.org — host for large uploads, bypassing a proxy body limit.' },
 	/** Enables the Transcribe button in the admin (audio captions on dump photos). */
 	ELEVENLABS_API_KEY: { schema: optional, description: 'Optional. ElevenLabs API key; enables transcription of audio captions in /admin.' },
-	ELEVENLABS_MODEL: { schema: (v) => v || 'scribe_v1', description: 'Optional. ElevenLabs speech-to-text model id. Default scribe_v1.' }
+	ELEVENLABS_MODEL: { schema: (v) => v || 'scribe_v1', description: 'Optional. ElevenLabs speech-to-text model id. Default scribe_v1.' },
+	/** Extra links in the header, beside Stories, Map and Following. Written by `fa links`. */
+	NAV_LINKS: { schema: optional, description: 'Optional. Extra header links: Name|address pairs separated by ; (see src/lib/nav-links.js).' }
 });

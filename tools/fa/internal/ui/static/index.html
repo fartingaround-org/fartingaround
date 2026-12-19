@@ -254,6 +254,12 @@
 				<div id="envbox" hidden></div>
 				<pre class="out" id="env-out" hidden data-empty=""></pre>
 			</div>
+			<div class="card env">
+				<h2>Links at the top <button class="act" id="btnLinks">reload</button></h2>
+				<p class="card-note">Extra links in the site's header, beside Stories, Map and Following: an Atlas, another site of yours. Each has a name and an address: a web address, or a path on the site such as <code>/about</code>. When they no longer fit across the screen, the last ones fold into a menu. A change restarts the site (a few seconds).</p>
+				<div id="linksbox"></div>
+				<div class="status" id="links-status" aria-live="polite"></div>
+			</div>
 			<div class="card">
 				<h2>Phone app</h2>
 				<p class="card-note">The capture app signs in with <code>CAPTURE_API_TOKEN</code>. Rotating it makes a new one and restarts the site; the app stops syncing until you paste the new token into its Settings.</p>
@@ -504,6 +510,7 @@ function showTab(name) {
 	for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', b.dataset.tab === name);
 	for (const s of TABS) $(s).hidden = s !== name;
 	if (name === 'backups' && !bak.loaded) loadBackups();
+	if (name === 'settings') loadLinks();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { hideAdd(); showTab(b.dataset.tab); });
 
@@ -1001,6 +1008,69 @@ async function saveEnv(thenRestart) {
 	if (thenRestart) startJob('env', 'restart', { confirm: true });
 }
 $('btnEnv').onclick = loadEnv;
+
+// ---- links at the top ---------------------------------------------------------
+// The extra header links are NAV_LINKS in the site's .env. The server's fa
+// owns the format and the checks (`fa links`); this page only lists what it
+// reports and sends back one change at a time.
+let linksBusy = false;
+function renderLinks(d) {
+	const links = d.links || [], full = links.length >= (d.max || 12);
+	const rows = links.map((l, i) => `<tr data-name="${esc(l.name)}"><td>${esc(l.name)}</td><td style="word-break:break-all">${esc(l.url)}</td>` +
+		`<td style="white-space:nowrap; text-align:right">${i ? `<button class="act mini" data-move="${i}" aria-label="move ${esc(l.name)} earlier">↑</button> ` : ''}` +
+		`<button class="act mini danger" data-remove aria-label="remove ${esc(l.name)}">remove</button></td></tr>`).join('');
+	$('linksbox').innerHTML =
+		(d.supported === false ? '<p class="bad">The site on this server is a version from before header links. Deploy it (Actions) and they will show; what you add here is kept until then.</p>' : '') +
+		(links.length ? `<table><tr><th>name</th><th>goes to</th><th></th></tr>${rows}</table>` : '<p class="muted">None yet.</p>') +
+		(full ? `<p class="muted">That is as many as the site shows (${links.length}). Remove one to add another.</p>`
+			: `<div class="row" id="links-row"><input id="link-name" placeholder="Atlas" maxlength="30" style="width:160px" aria-label="name of the link" autocomplete="off"><input id="link-url" placeholder="https://atlas.example.org" style="flex:1; min-width:220px" aria-label="where it goes" autocomplete="off" inputmode="url"><button class="act primary" id="btnLinkAdd">add</button></div>`);
+	$('linksbox').querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
+		const name = b.closest('tr').dataset.name;
+		if (await askInline($('linksbox'), { title: `Remove “${name}” from the top of the site?`, yes: 'remove', lines: ['The site restarts: a few seconds of downtime.'] })) changeLinks({ Action: 'remove', Name: name });
+	});
+	$('linksbox').querySelectorAll('[data-move]').forEach(b => b.onclick = () => changeLinks({ Action: 'move', Name: b.closest('tr').dataset.name, Position: +b.dataset.move }));
+	if (!full) {
+		const add = () => {
+			const Name = $('link-name').value.trim(), URL = $('link-url').value.trim();
+			if (!Name || !URL) { say('links-status', 'a link needs a name and an address', true); return; }
+			changeLinks({ Action: 'add', Name, URL });
+		};
+		$('btnLinkAdd').onclick = add;
+		for (const id of ['link-name', 'link-url']) $(id).onkeydown = e => { if (e.key === 'Enter') add(); };
+	}
+}
+async function loadLinks(quiet) {
+	if (!cur || linksBusy) return;
+	const host = cur.name;
+	if (!quiet) { $('linksbox').innerHTML = ''; say('links-status', 'asking the server…'); }
+	try {
+		const r = await api('/api/links?' + q('links'));
+		if (!cur || cur.name !== host) return;
+		let d; try { d = JSON.parse(r.output); } catch { d = null; }
+		if (!r.ok || !d) throw new Error(/unknown command/.test(r.output || '') ? 'fa on this server is older than this page and does not know links yet — “update fa” below, then reload.' : ((r.output || '').trim().split('\n').pop() || 'could not read the links'));
+		renderLinks(d);
+		if (!quiet) say('links-status', '');
+	} catch (e) { if (cur && cur.name === host) say('links-status', e.message, true); }
+}
+async function changeLinks(body) {
+	if (linksBusy) return;
+	const host = cur.name;
+	linksBusy = true;
+	$('linksbox').querySelectorAll('button, input').forEach(el => el.disabled = true);
+	say('links-status', 'saving and restarting the site…');
+	let msg = '', failed = false;
+	try {
+		const r = await post('/api/links?' + q('links'), body);
+		const lines = (r.output || '').trim().split('\n').map(l => l.trim()).filter(Boolean);
+		failed = !r.ok;
+		msg = failed ? (lines.pop() || 'not saved') : lines.filter(l => /^[✓!]/.test(l)).map(l => l.replace(/^[✓!]\s*/, '')).join(' · ') || 'saved';
+	} catch (e) { msg = e.message; failed = true; }
+	linksBusy = false;
+	if (!cur || cur.name !== host) return;
+	await loadLinks(true);
+	say('links-status', msg, failed);
+}
+$('btnLinks').onclick = () => loadLinks();
 
 // ---- fa updating itself -------------------------------------------------------
 // `fa self-update <server>` as a job: pull, build, replace fa here, then

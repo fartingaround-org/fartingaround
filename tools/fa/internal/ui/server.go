@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -100,6 +101,7 @@ func Serve(o Options) error {
 	mux.HandleFunc("/api/stream", s.auth(s.stream))
 	mux.HandleFunc("/api/env", s.auth(s.env))
 	mux.HandleFunc("/api/backups", s.auth(s.backups))
+	mux.HandleFunc("/api/links", s.auth(s.links))
 	mux.HandleFunc("/api/restart", s.auth(s.restart))
 	mux.HandleFunc("/api/start", s.auth(s.start))
 	mux.HandleFunc("/api/events", s.auth(s.events))
@@ -318,6 +320,7 @@ var commands = map[string]cmdSpec{
 	"pull":    {args: []string{"pull"}, local: true, timeout: 6 * time.Hour},
 	"logs":    {args: []string{"logs"}, timeout: 24 * time.Hour},
 	"env":     {args: []string{"env", "list"}, timeout: 30 * time.Second},
+	"links":   {args: []string{"links", "--json"}, timeout: 30 * time.Second},
 	// Off-server backups (restic). Reading is plain; a restore replaces the
 	// site's data, so it is confirmed on the page, which is why --yes is fixed
 	// here: the server-side prompt has no terminal to ask on.
@@ -663,6 +666,81 @@ func backupsArgs(action, repo, at, key, value string, daily, weekly, monthly int
 			return nil, errors.New("a key is capitals, digits and underscores")
 		}
 		return []string{"backups", "set", "env", key + "=" + value}, nil
+	}
+	return nil, errors.New("unknown action")
+}
+
+// links: GET reads the extra header links (`fa links --json` on the server);
+// POST {action: add|remove|move, name, url, position} changes one, which
+// restarts the site so it shows. The server's fa checks the name and the
+// address; here they are only kept to one shell word each.
+func (s *Server) links(w http.ResponseWriter, r *http.Request) {
+	h := s.hostFrom(r)
+	if h == nil {
+		http.Error(w, "unknown host", 400)
+		return
+	}
+	var c *exec.Cmd
+	switch r.Method {
+	case http.MethodGet:
+		c, _, _ = s.build("links", h, nil)
+	case http.MethodPost:
+		var body struct {
+			Action, Name, URL string
+			Position          int
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		args, err := linksArgs(body.Action, body.Name, body.URL, body.Position)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		remote := "fa"
+		if h.Dir != "" {
+			remote += " --dir " + shellQuote(h.Dir)
+		}
+		for _, a := range args {
+			remote += " " + shellQuote(a)
+		}
+		c = exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", h.SSH, remote)
+	default:
+		http.Error(w, "method", 405)
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Minute): // a change waits for the site to come back
+			if c.Process != nil {
+				c.Process.Kill()
+			}
+		}
+	}()
+	out, err := c.CombinedOutput()
+	close(done)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"output": string(out), "ok": err == nil})
+}
+
+// linksArgs turns a change the page asks for into `fa links …` arguments.
+func linksArgs(action, name, address string, position int) ([]string, error) {
+	if name == "" || strings.HasPrefix(name, "-") || len(name) > 200 || len(address) > 400 || strings.ContainsAny(name+address, "\n\r\x00") {
+		return nil, errors.New("a link needs a name")
+	}
+	switch action {
+	case "add":
+		if address == "" {
+			return nil, errors.New("a link needs an address")
+		}
+		return []string{"links", "add", name, address}, nil
+	case "remove":
+		return []string{"links", "remove", name}, nil
+	case "move":
+		return []string{"links", "move", name, strconv.Itoa(position)}, nil
 	}
 	return nil, errors.New("unknown action")
 }

@@ -52,6 +52,8 @@ services:
       # Optional: enables transcription of audio captions in /admin.
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - ELEVENLABS_MODEL=${ELEVENLABS_MODEL:-scribe_v1}
+      # Optional: extra links in the header (`fa links add NAME ADDRESS` writes it).
+      - NAV_LINKS=${NAV_LINKS:-}
       # Raise if your videos are bigger than this.
       - BODY_SIZE_LIMIT=${BODY_SIZE_LIMIT:-2G}
     volumes:

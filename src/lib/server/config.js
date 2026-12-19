@@ -5,12 +5,14 @@ import {
 	DATA_DIR,
 	ELEVENLABS_API_KEY,
 	ELEVENLABS_MODEL,
+	NAV_LINKS,
 	UPLOAD_ORIGIN,
 	UPLOAD_SECRET
 } from '$app/env/private';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseNavLinks } from '../nav-links.js';
 
 /**
  * The key signed upload URLs are made with, when UPLOAD_SECRET is not set:
@@ -64,5 +66,7 @@ export const config = Object.freeze({
 	uploadOrigin: (UPLOAD_ORIGIN || '').replace(/\/+$/, ''),
 	/** Empty → transcription is disabled in the admin. */
 	elevenLabsApiKey: ELEVENLABS_API_KEY || '',
-	elevenLabsModel: ELEVENLABS_MODEL || 'scribe_v1'
+	elevenLabsModel: ELEVENLABS_MODEL || 'scribe_v1',
+	/** Extra header links the operator set with `fa links`. */
+	navLinks: Object.freeze(parseNavLinks(NAV_LINKS))
 });

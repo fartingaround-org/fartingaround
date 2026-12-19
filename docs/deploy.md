@@ -88,6 +88,9 @@ Fill in `.env`:
   on photo-dump photos in `/admin` (Scribe, with word timestamps so the
   lightbox can show closed-caption style text). `ELEVENLABS_MODEL` defaults
   to `scribe_v1`.
+- `NAV_LINKS` — optional. Extra links in the header beside Stories, Map and
+  Following, as `Name|address` pairs with `;` between them. `fa links add
+  NAME ADDRESS` writes it; see the fa README.
 - `DEBUG_PORT` — host port for on-host curl checks (default `8406`; pick one
   the other sites aren't using).
 
