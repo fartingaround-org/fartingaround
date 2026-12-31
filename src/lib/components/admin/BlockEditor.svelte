@@ -3,6 +3,7 @@
 	import LocationPicker from './LocationPicker.svelte';
 	import DumpUploader from './DumpUploader.svelte';
 	import { imageUrl, r2DerivativeUrl } from '#lib/image.js';
+	import { uploadTracker } from '#lib/client/uploads.js';
 
 	/** Human label for the block-head chip. */
 	const KIND_LABELS = /** @type {Record<string, string>} */ ({
@@ -19,10 +20,16 @@
 	 *   total: number,
 	 *   onUpdate: (b: any) => void,
 	 *   onRemove: () => void,
-	 *   onMove: (dir: -1 | 1) => void
+	 *   onMove: (dir: -1 | 1) => void,
+	 *   onUndoable: (did: string, undo: (now: any) => any) => void
 	 * }}
+	 *
+	 * `onUndoable` offers an Undo for something just done to this block. `undo`
+	 * is given the block as it is by then and returns it with that one thing
+	 * put back, so whatever else was changed meanwhile stays.
 	 */
-	let { block, slug, index, total, onUpdate, onRemove, onMove } = $props();
+	let { block, slug, index, total, onUpdate, onRemove, onMove, onUndoable } = $props();
+	const tracked = uploadTracker();
 
 	function patch(/** @type {Record<string, any>} */ changes) {
 		onUpdate({ ...block, ...changes });
@@ -66,14 +73,20 @@
 	}
 	/** @param {number} i */
 	function removePhoto(i) {
+		const gone = dumpPhotos()[i];
 		patch({ photos: dumpPhotos().filter((_, idx) => idx !== i) });
 		if (selected === i) selected = -1;
 		else if (selected > i) selected--;
+		onUndoable('Photo removed', (now) => {
+			selected = -1; // the numbers shift
+			return { ...now, photos: (now.photos ?? []).toSpliced(i, 0, gone) };
+		});
 	}
 	function clearPhotos() {
-		if (!confirm(`Remove all ${dumpPhotos().length} photos from this dump? (The files stay on the server.)`)) return;
+		const gone = dumpPhotos();
 		patch({ photos: [] });
 		selected = -1;
+		onUndoable(gone.length === 1 ? 'Photo removed' : `${gone.length} photos removed`, (now) => ({ ...now, photos: [...gone, ...(now.photos ?? [])] }));
 	}
 	/** @param {number} from @param {number} to */
 	function movePhoto(from, to) {
@@ -111,8 +124,12 @@
 		});
 	}
 	function clearAllLocations() {
-		if (!confirm('Remove the location from every photo in this dump?')) return;
+		const had = new Map(dumpPhotos().filter((p) => p.coords).map((p) => [p.imageId, p.coords]));
 		patch({ photos: dumpPhotos().map((p) => ({ ...p, coords: undefined })) });
+		onUndoable(`Location cleared from ${had.size} photo${had.size === 1 ? '' : 's'}`, (now) => ({
+			...now,
+			photos: (now.photos ?? []).map((/** @type {any} */ p) => (p.coords || !had.has(p.imageId) ? p : { ...p, coords: had.get(p.imageId) }))
+		}));
 	}
 	// Manual locations — for the photos EXIF didn't help with. Picking one
 	// writes `coords` straight away (that's the published field) and leaves
@@ -132,9 +149,16 @@
 	function fillUnlocated(/** @type {number} */ i) {
 		const c = dumpPhotos()[i]?.coords;
 		if (!c) return;
-		const n = dumpPhotos().filter((p) => !p.coords).length;
-		if (!n || !confirm(`Give this location to the ${n} photo${n === 1 ? '' : 's'} without one?`)) return;
-		patch({ photos: dumpPhotos().map((p) => (p.coords ? p : { ...p, coords: { ...c } })) });
+		const { lat, lon } = c;
+		const given = new Set(dumpPhotos().filter((p) => !p.coords).map((p) => p.imageId));
+		if (!given.size) return;
+		patch({ photos: dumpPhotos().map((p) => (p.coords ? p : { ...p, coords: { lat, lon } })) });
+		onUndoable(`Location given to ${given.size} photo${given.size === 1 ? '' : 's'}`, (now) => ({
+			...now,
+			photos: (now.photos ?? []).map((/** @type {any} */ p) =>
+				given.has(p.imageId) && p.coords?.lat === lat && p.coords?.lon === lon ? { ...p, coords: undefined } : p
+			)
+		}));
 	}
 	/**
 	 * Somewhere sensible to open the picker: a located photo, else any photo's
@@ -203,7 +227,10 @@
 		});
 	}
 	/** @param {number} i @param {Event} e */
-	async function uploadAudio(i, e) {
+	const uploadAudio = (i, e) => tracked(sendAudio(i, e));
+
+	/** @param {number} i @param {Event} e */
+	async function sendAudio(i, e) {
 		const input = /** @type {HTMLInputElement} */ (e.currentTarget);
 		const file = input.files?.[0];
 		input.value = '';
@@ -248,8 +275,14 @@
 	}
 	/** @param {number} i */
 	function removeAudio(i) {
-		if (!confirm('Remove the audio caption from this photo? (The file stays on the server.)')) return;
+		const photo = dumpPhotos()[i];
+		if (!photo?.audio) return;
+		const { imageId, audio } = photo;
 		patchPhoto(i, { audio: undefined });
+		onUndoable('Recording removed', (now) => ({
+			...now,
+			photos: (now.photos ?? []).map((/** @type {any} */ p) => (p.imageId === imageId && !p.audio ? { ...p, audio } : p))
+		}));
 	}
 	/** @param {number | undefined} ms */
 	function fmtMs(ms) {

@@ -1,5 +1,6 @@
 <script>
 	import { imageUrl } from '#lib/image.js';
+	import { uploadTracker } from '#lib/client/uploads.js';
 
 	/**
 	 * @type {{
@@ -14,12 +15,15 @@
 
 	const point = $derived(focus ?? { x: 0.5, y: 0.5 });
 
+	const tracked = uploadTracker();
 	let uploading = $state(false);
 	let error = $state('');
 	/** @type {HTMLDivElement | undefined} */
 	let stage = $state();
 
-	async function handleFile(/** @type {Event} */ ev) {
+	const handleFile = (/** @type {Event} */ ev) => tracked(upload(ev));
+
+	async function upload(/** @type {Event} */ ev) {
 		const input = /** @type {HTMLInputElement} */ (ev.target);
 		const file = input.files?.[0];
 		if (!file) return;

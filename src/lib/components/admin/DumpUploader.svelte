@@ -11,6 +11,7 @@
 	 */
 	import { tick } from 'svelte';
 	import { readPhotoExif } from '#lib/client/photo-exif.js';
+	import { uploadTracker } from '#lib/client/uploads.js';
 
 	/** @type {{ slug: string, onAdd: (photos: import('#lib/types.js').DumpPhoto[]) => void }} */
 	let { slug, onAdd } = $props();
@@ -32,6 +33,7 @@
 	/** @type {Job[]} */
 	let jobs = $state([]);
 	let dragOver = $state(false);
+	const tracked = uploadTracker();
 	let nextId = 0;
 	let flushed = 0; // jobs[0..flushed) have been handed to onAdd (or failed)
 	let running = 0;
@@ -68,11 +70,15 @@
 			if (!job) break;
 			running++;
 			job.status = 'working';
-			run(job).finally(() => {
-				running--;
-				flush();
-				pump();
-			});
+			// Hand over and start the next one before this one counts as ended, so
+			// the page never sees a gap in the middle of a batch.
+			tracked(
+				run(job).finally(() => {
+					running--;
+					flush();
+					pump();
+				})
+			);
 		}
 	}
 

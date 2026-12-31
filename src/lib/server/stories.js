@@ -92,6 +92,41 @@ export class StoryConflict extends Error {
 	}
 }
 
+/** Thrown by putStory when the story was deleted while the caller was saving it. */
+export class StoryGone extends Error {
+	/** @param {string} slug */
+	constructor(slug) {
+		super(`story ${slug} no longer exists`);
+		this.name = 'StoryGone';
+	}
+}
+
+/**
+ * Write a story's row. With `ifRowUpdatedAt`, only if the row still has that
+ * `updated_at`: the check and the write are one statement, so a save landing
+ * from the phone in between is never written over. Returns whether it wrote.
+ * @param {import('./db.js').Db} db
+ * @param {import('#lib/types.js').Story} story
+ * @param {string} [ifRowUpdatedAt]
+ */
+export async function writeStoryRow(db, story, ifRowUpdatedAt) {
+	const values = [story.date || '', story.draft ? 1 : 0, story.updatedAt, JSON.stringify(story)];
+	if (ifRowUpdatedAt !== undefined) {
+		const { changes } = await db.run(
+			'UPDATE stories SET date = ?, draft = ?, updated_at = ?, doc = ? WHERE slug = ? AND updated_at = ?',
+			[...values, story.slug, ifRowUpdatedAt]
+		);
+		return changes > 0;
+	}
+	await db.run(
+		`INSERT INTO stories (date, draft, updated_at, doc, slug) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (slug) DO UPDATE SET date = excluded.date, draft = excluded.draft,
+		   updated_at = excluded.updated_at, doc = excluded.doc`,
+		[...values, story.slug]
+	);
+	return true;
+}
+
 /**
  * Create or update a story.
  *
@@ -101,13 +136,19 @@ export class StoryConflict extends Error {
  * one author: last-write-wins with a warning is all the concurrency control
  * this needs.
  *
+ * Pass `mustExist` when saving an open story: if it has been deleted
+ * meanwhile, a StoryGone is thrown instead of bringing it back.
+ *
  * @param {import('#lib/types.js').Story} story
- * @param {{ ifUpdatedAt?: string }} [opts]
+ * @param {{ ifUpdatedAt?: string, mustExist?: boolean }} [opts]
  */
 export async function putStory(story, opts = {}) {
 	const db = await getDb();
 	const now = nowIso();
-	const existing = await getStory(story.slug);
+	const row = await db.get('SELECT doc, updated_at FROM stories WHERE slug = ?', [story.slug]);
+	/** @type {import('#lib/types.js').Story | null} */
+	const existing = parseDoc(row);
+	if (!existing && opts.mustExist) throw new StoryGone(story.slug);
 	if (existing && opts.ifUpdatedAt !== undefined && existing.updatedAt !== opts.ifUpdatedAt) {
 		throw new StoryConflict(existing);
 	}
@@ -126,12 +167,13 @@ export async function putStory(story, opts = {}) {
 	const visibility = resolveVisibility(story.visibility, existing, existing ? 'public' : await defaultVisibility());
 	if (visibility) toSave.visibility = visibility;
 	else delete toSave.visibility;
-	await db.run(
-		`INSERT INTO stories (slug, date, draft, updated_at, doc) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (slug) DO UPDATE SET date = excluded.date, draft = excluded.draft,
-		   updated_at = excluded.updated_at, doc = excluded.doc`,
-		[toSave.slug, toSave.date || '', toSave.draft ? 1 : 0, now, JSON.stringify(toSave)]
-	);
+	// Conditional saves also hold the row to what was just read, whatever its
+	// document says (imported rows can carry a different time in the two).
+	const held = row && opts.ifUpdatedAt !== undefined ? String(row.updated_at) : undefined;
+	if (!(await writeStoryRow(db, toSave, held))) {
+		const current = await getStory(story.slug);
+		throw current ? new StoryConflict(current) : new StoryGone(story.slug);
+	}
 	storiesVersion++;
 	return toSave;
 }

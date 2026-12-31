@@ -1,6 +1,7 @@
 <script>
 	import { readPhotoExif } from '#lib/client/photo-exif.js';
 	import { imageUrl } from '#lib/image.js';
+	import { uploadTracker } from '#lib/client/uploads.js';
 
 	/**
 	 * @type {{
@@ -13,10 +14,13 @@
 	 */
 	let { imageId = '', slug, label = 'Photo', aspect = '4/5', onChange } = $props();
 
+	const tracked = uploadTracker();
 	let uploading = $state(false);
 	let error = $state('');
 
-	async function handleFile(/** @type {Event} */ ev) {
+	const handleFile = (/** @type {Event} */ ev) => tracked(upload(ev));
+
+	async function upload(/** @type {Event} */ ev) {
 		const input = /** @type {HTMLInputElement} */ (ev.target);
 		const file = input.files?.[0];
 		if (!file) return;
