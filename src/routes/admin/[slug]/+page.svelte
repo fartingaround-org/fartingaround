@@ -81,8 +81,7 @@
 	let savedAt = $state('');
 	/** The Save or Post button's own request is on its way. */
 	let sending = $state(false);
-	/** @type {import('#lib/client/autosave.js').Phase} */
-	let phase = $state('saved');
+	let phase = $state(/** @type {import('#lib/client/autosave.js').Phase} */ ('saved'));
 	let online = $state(true);
 	/** Somebody else's version, when ours couldn't be saved over it. @type {{ updatedAt: string, draft: boolean, visibility: 'public' | 'private', pressed: boolean } | null} */
 	let conflict = $state(null);
