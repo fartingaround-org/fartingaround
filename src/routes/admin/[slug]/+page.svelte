@@ -418,7 +418,7 @@
 		navigation.cancel();
 		leave(navigation);
 	});
-	/** @param {import('@sveltejs/kit').BeforeNavigate} navigation */
+	/** @param {import('$app/navigation').BeforeNavigate} navigation */
 	async function leave(navigation) {
 		if (uploads && !(await asker?.ask(UPLOADING))) return;
 		if (stored.draft ? !(await autosave.flush()) : atRisk) {
