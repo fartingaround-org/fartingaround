@@ -96,7 +96,7 @@ fun StoriesListScreen(onOpen: (String) -> Unit) {
 
 	// Drafts started on the site should just be here: refresh quietly every time
 	// the desk opens, when a token is configured. The same goes the other way,
-	// for a draft that was put down with no signal.
+	// for anything that was put down with no signal.
 	LaunchedEffect(Unit) {
 		app.storyStore.ensureLoaded()
 		if (app.settings.load().apiToken.isNotBlank()) {
@@ -108,7 +108,7 @@ fun StoriesListScreen(onOpen: (String) -> Unit) {
 	// One waiting to go out is still a draft, and comes first: it is the one being thought about.
 	val drafts = stories.filter { it.isDraft }.sortedByDescending { it.postTo != null }
 	val out = stories.filterNot { it.isDraft }
-	fun retry(s: LocalStory) { if (s.isDraft && s.postTo == null) SyncWorker.save(context.applicationContext, s) else post(listOf(s.localId)) }
+	fun retry(s: LocalStory) { if (s.postTo == null) SyncWorker.save(context.applicationContext, s) else post(listOf(s.localId)) }
 
 	LazyColumn(
 		Modifier.fillMaxSize().background(c.desk),
@@ -159,7 +159,7 @@ private fun StoryCard(s: LocalStory, imgBase: String, online: Boolean, onOpen: (
 	val counts = s.doc.mediaCounts()
 	val line = s.whereabouts(online)
 	// Out and settled says nothing but its stamp. Anything else is worth a line.
-	val settled = !s.isDraft && !s.isDirty
+	val settled = !s.isDraft && !s.isDirty && !s.changed
 	val pic = s.doc.str("coverImageId")?.takeIf { it.isNotBlank() } ?: s.doc.firstPhoto()
 
 	Row(

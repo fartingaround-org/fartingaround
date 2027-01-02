@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +68,7 @@ import org.fartingaround.app.model.LocalStory
 import org.fartingaround.app.model.PhotoRef
 import org.fartingaround.app.model.Stamp
 import org.fartingaround.app.model.firstPhoto
+import org.fartingaround.app.model.goesAlone
 import org.fartingaround.app.model.label
 import org.fartingaround.app.model.obj
 import org.fartingaround.app.model.postWord
@@ -81,9 +83,13 @@ import org.fartingaround.app.ui.components.StampMark
 import org.fartingaround.app.ui.theme.LocalCaptureColors
 import org.fartingaround.app.ui.theme.imageFilter
 
-/** Who gets it? Choosing the stamp is choosing who sees the story, and the one button sends it. */
+/**
+ * Who gets it? Choosing the stamp is choosing who sees the story, and the one
+ * button sends it. [onPost] gets the stamp, and whether changes that wait for
+ * Update go along with a new one.
+ */
 @Composable
-fun PostSheet(story: LocalStory, online: Boolean, onClose: () -> Unit, onPost: (String) -> Unit, onDescribe: (PhotoRef) -> Unit, onPlace: () -> Unit) {
+fun PostSheet(story: LocalStory, online: Boolean, onClose: () -> Unit, onPost: (String, Boolean) -> Unit, onDescribe: (PhotoRef) -> Unit, onPlace: () -> Unit) {
 	val was = !story.isDraft
 	// A draft already meant for members keeps that. Otherwise everyone, as on the site.
 	var to by rememberSaveable { mutableStateOf(if (was) story.stamp else if (story.isPrivate) Stamp.MEMBERS else Stamp.EVERYONE) }
@@ -96,8 +102,8 @@ fun PostSheet(story: LocalStory, online: Boolean, onClose: () -> Unit, onPost: (
 	DeskSheet(
 		if (was) "Who gets it now?" else "Who gets this one?", onClose,
 		foot = {
-			Button(onClick = { onPost(to) }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(6.dp)) {
-				Text(story.postWord(to, online), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+			Button(onClick = { onPost(to, false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(6.dp)) {
+				Text(story.postWord(to, online), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
 			}
 		}
 	) {
@@ -119,10 +125,13 @@ fun PostSheet(story: LocalStory, online: Boolean, onClose: () -> Unit, onPost: (
 				}
 			}
 		}
+		if (to == Stamp.NONE && story.changed) Fact(Icons.Filled.Edit, "The draft keeps your newest words, not the ones readers had.")
 		if (to != Stamp.NONE) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-			val sends = story.isDirty || to != story.stamp
-			if (!online && sends) Fact(Icons.Filled.Warning, "You have no signal, so it will post itself when you do. You can put your phone away.")
-			else if (story.pending.isNotEmpty()) Fact(Icons.Filled.Info, (if (story.pending.size == 1) "One file goes" else "${story.pending.size} files go") + " up with it. You can put your phone away.")
+			val alone = story.goesAlone(to)
+			if (alone) Fact(Icons.Filled.Edit, "Only who sees it changes. What you’ve written since you posted still waits for Update.", "Send that too") { onPost(to, true) }
+			val sends = story.changed || story.isDraft || to != story.stamp
+			if (!online && sends) Fact(Icons.Filled.Warning, "You have no signal, so this happens by itself when you do. You can put your phone away.")
+			else if (story.pending.isNotEmpty() && !alone) Fact(Icons.Filled.Info, (if (story.pending.size == 1) "One file goes" else "${story.pending.size} files go") + " up with it. You can put your phone away.")
 			if (!was && story.title.isBlank()) Fact(Icons.Filled.Edit, "No title, so it goes out as a short note. That’s allowed.")
 			if (story.doc.obj("coords") != null) Fact(Icons.Filled.Place, "It knows where it happened" + (story.doc.str("location")?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") + ". Your site decides how closely its map shows that.", "Change", onPlace)
 			val silent = story.doc.undescribed()
@@ -194,12 +203,12 @@ fun PostedPage(story: LocalStory, over: StoryPage.Over.Posted, online: Boolean, 
 			)
 			Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				if (out && address != null) {
-					Button({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(6.dp)) { Text("See it") }
+					Button({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }, Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(6.dp)) { Text("See it") }
 					DeskButton("Send someone its link") {
 						context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address), null))
 					}
 				}
-				if (line.bad || (!out && online && story.syncError != null)) Button(onTryAgain, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(6.dp)) { Text("Try now") }
+				if (line.bad || (!out && online && story.syncError != null)) Button(onTryAgain, Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(6.dp)) { Text("Try now") }
 				DeskButton("Back to the desk", onDesk)
 				if (!out) DeskButton("Back to writing", onWrite)
 			}
@@ -214,5 +223,5 @@ fun PostedPage(story: LocalStory, over: StoryPage.Over.Posted, online: Boolean, 
 @Composable
 fun DeskButton(text: String, onClick: () -> Unit) {
 	val c = LocalCaptureColors.current
-	OutlinedButton(onClick, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(6.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.onDeskSoft.copy(alpha = 0.5f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.onDesk)) { Text(text) }
+	OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(6.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.onDeskSoft.copy(alpha = 0.5f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.onDesk)) { Text(text) }
 }

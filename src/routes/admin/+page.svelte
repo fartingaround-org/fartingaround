@@ -56,6 +56,8 @@
 	}
 	onDestroy(() => clearTimeout(soon));
 	const out = $derived(show === 'all' ? data.out : data.out.filter((s) => s.kind === show));
+	/** Out already, with something newer that waits for Update. */
+	const unposted = $derived(data.out.filter((s) => s.waitingAt).sort((a, b) => (a.waitingAt < b.waitingAt ? 1 : -1)));
 	const PAGE = 30;
 	let many = $state(PAGE);
 	const nobody = $derived(!data.any);
@@ -106,9 +108,10 @@
 		</div>
 	</form>
 
-	{#if page.data.newComments || data.oldDrafts}
+	{#if page.data.newComments || data.oldDrafts || unposted.length}
 		<div class="waiting">
 			{#if page.data.newComments}<a href="/admin/comments"><Icon n="talk" />{page.data.newComments} new {page.data.newComments === 1 ? 'comment' : 'comments'}</a>{/if}
+			{#each unposted.slice(0, 3) as s (s.slug)}<a href="/admin/{s.slug}"><Icon n="words" />{s.label.length > 40 ? `${s.label.slice(0, 38)}…` : s.label}: changes you haven’t posted</a>{/each}
 			{#if data.oldDrafts}<a href="/admin/drafts"><Icon n="warn" />{data.oldDrafts} old phone {data.oldDrafts === 1 ? 'draft' : 'drafts'} still waiting</a>{/if}
 		</div>
 	{/if}
@@ -149,6 +152,7 @@
 					<span class="st"><Stamp kind={s.kind} w={46} /></span>
 					{#if s.titled || pic}<span class="ttl">{s.label}</span>{/if}
 					<span class="d-fact">{formatDateShort(s.date)}{s.location ? ` · ${s.location}` : ''}{s.comments ? ` · ${s.comments} ${s.comments === 1 ? 'comment' : 'comments'}` : ''}</span>
+					{#if s.waitingAt}<span class="d-fact unposted">Changes wait for Update</span>{/if}
 				</a></li>
 			{/each}
 		</ul>
@@ -219,6 +223,7 @@
 	.card .ttl { padding: 12px 0 3px; }
 	.card .d-fact { color: var(--cream-2); }
 	.pic + .st + .d-fact { padding-top: 12px; }
+	.card .unposted { color: #d9b96a; }
 	.rest { padding-top: 26px; text-align: center; }
 	.d-none a { color: #d9b96a; }
 

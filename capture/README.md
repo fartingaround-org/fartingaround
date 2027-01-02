@@ -15,6 +15,8 @@ photos in from any app, into a new story or one already started. When, where
 There is nothing to save. A draft is kept on the phone as you write and goes
 to the site by itself when you put it down, so a laptop can pick it up. One
 button, **Post**, asks who gets it and sends it, now or when there is signal.
+Changes to a story that is already out are kept the same way, and its readers
+see them when you press **Update**.
 The phone edits the same story JSON the web editor at `/admin` does, through
 `/api/v1/stories` (see `../docs/api-v1.md`). A story changed on the site and
 on the phone asks which one to keep.
@@ -129,9 +131,13 @@ data-sync service so Android won't kill it mid-upload:
   one when there is none. Until the site has it, the stamp is kept beside the
   document (`LocalStory.postTo`), so a waiting story is still a draft and can
   be held back.
-- **A draft put down** (leaving the page, or the app) saves itself quietly. One
-  with film still to go up waits for Wi-Fi. A posted story never does this: its
-  readers see a change only after Update.
+- **A story put down** (leaving the page, or the app) saves itself quietly. One
+  with film still to go up waits for Wi-Fi. Changes to a posted story go to
+  wait beside it on the site (`PUT …/waiting`), where the laptop finds them
+  too; its readers see them only after Update. What readers have is kept in
+  `LocalStory.posted`, to put it back. Choosing another stamp changes only who
+  sees the story (`PUT …/stamp`), unless the changes are sent along. The rules
+  are in `../docs/models/waiting-changes.als`.
 
 Each run does the same two steps:
 
@@ -144,8 +150,8 @@ Each run does the same two steps:
      photo's `audio`). Audio bytes are kept on the phone for playback and
      transcription.
 2. The document: `POST /api/v1/stories` the first time (the site picks the
-   slug), afterwards `PUT /api/v1/stories/:slug` with `If-Match` set to the
-   `updatedAt` this copy was based on. A 409 means the story was saved on the
+   slug), afterwards a `PUT` with `If-Match` set to the version this copy was
+   based on. A 409 means the story was saved on the
    site in the meantime.
 
 The page then asks which to keep, except when the "other" change is our own
@@ -157,7 +163,8 @@ story goes back to waiting and is tried again by itself. Any other failure
 stops and is written onto the story, with a **Try again**.
 
 **Bring down what's posted** on the desk fetches posted stories to change them
-here. Drafts, including ones started in `/admin`, come down by themselves. A
+here. Drafts, and posted stories with changes waiting, come down by
+themselves, also when they were started in `/admin`. A
 local copy with changes the site doesn't have is never overwritten.
 
 Not on the phone yet (edit on the site): pairs of photos (diptychs). They can

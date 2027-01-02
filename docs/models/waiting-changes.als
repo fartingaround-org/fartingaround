@@ -1,15 +1,22 @@
 /*
- * waiting-changes.als — first-draft Alloy 6 model for changes to a posted
- * story that wait for the Update button.
+ * waiting-changes.als — Alloy 6 model of changes to a posted story that wait
+ * for the Update button.
  *
- * Run 2027-01-01 in Alloy 6.2.0 (scope 4, 9 steps; files: scope 3, 8 steps):
- * the six checks of the proposal hold, the four runs are possible, and each
- * of the three other rules below fails the check written for it, as intended.
- * The rules are NOT agreed yet, and nothing is built on this.
+ * Agreed 2027-01-02: the stamp changes alone, taking a story back keeps the
+ * newest words, and phone and laptop share one waiting version. That is the
+ * model with all three switches below left off. tests/waiting-changes.test.js
+ * holds the site to it, one test per property; PostingTest.kt the phone.
  *
- * Today a posted story's changes live only in the browser (or on the phone)
- * that made them until Update is pressed. The proposal: the site keeps them,
- * beside what readers see, as the story's WAITING version.
+ * Run 2027-01-02 in Alloy 6.2.0 (scope 4, 9 steps; files: scope 3, 8 steps):
+ * the six checks hold, the four runs are possible, and each of the three
+ * other rules fails the check written for it, as intended.
+ *
+ * In the code: `waiting` and `waiting_at` beside the story's own row
+ * (db/migrations/009), changed only through src/lib/server/stories.js. What a
+ * save was based on is one time, the newest `updatedAt` of the two.
+ *
+ * The site keeps the changes beside what readers see, as the story's WAITING
+ * version.
  *
  *  - `live` is what is posted, or the draft itself while it is a draft.
  *  - `waiting` is at most one version, only ever beside a posted story.
@@ -19,7 +26,7 @@
  *    the save is refused and the author chooses (as drafts do today).
  *  - Files used only by `waiting` are restricted, like a draft's (media.als).
  *
- * Three rules are the owner's to choose. Each is a switch here: the atom is
+ * Three rules were the owner's to choose. Each is a switch here: the atom is
  * there when the OTHER way is chosen, so the checks can show what it costs.
  *
  *  1. StampCarries   Changing who sees a story also sends its waiting words.

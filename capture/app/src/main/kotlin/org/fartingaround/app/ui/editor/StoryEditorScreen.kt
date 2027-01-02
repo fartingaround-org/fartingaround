@@ -64,6 +64,7 @@ import org.fartingaround.app.model.Stamp
 import org.fartingaround.app.model.StoryDoc
 import org.fartingaround.app.model.SyncState
 import org.fartingaround.app.model.blocks
+import org.fartingaround.app.model.goesAlone
 import org.fartingaround.app.model.isUntouched
 import org.fartingaround.app.model.stamp
 import org.fartingaround.app.model.str
@@ -85,10 +86,10 @@ import org.fartingaround.app.ui.theme.LocalCaptureColors
  * where, tags, cover) is behind one line. What you add lands where you are.
  *
  * There is nothing to save. Every change is kept on the phone as it is made,
- * and when a draft is put down it is sent to the site quietly, so it can be
+ * and when a story is put down it is sent to the site quietly, so it can be
  * picked up on a laptop. One button, Post, decides who gets it and sends it,
  * now or when there is signal. A posted story never changes for its readers
- * until Update is pressed.
+ * until Update is pressed: until then the site keeps the changes beside it.
  */
 @Composable
 fun StoryEditorScreen(localId: String, onClose: () -> Unit, onPreview: () -> Unit = {}) {
@@ -104,7 +105,7 @@ fun StoryEditorScreen(localId: String, onClose: () -> Unit, onPreview: () -> Uni
 	}
 	val page = remember(localId) { StoryPage(app, localId) }
 
-	/** Put down for now: a story nobody wrote in is put back, a draft goes to the site too. */
+	/** Put down for now: a story nobody wrote in is put back, anything else goes to the site too. */
 	fun putDown(leaving: Boolean) = app.scope.launch {
 		val s = app.storyStore.get(localId) ?: return@launch
 		if (leaving && s.slug == null && s.pending.isEmpty() && s.doc.isUntouched) app.storyStore.delete(localId)
@@ -132,14 +133,15 @@ private fun WritingPage(page: StoryPage, s: LocalStory, settings: CaptureSetting
 	val post = rememberPoster()
 	var confirmRemove by remember { mutableStateOf(false) }
 
-	fun send(to: String) {
+	fun send(to: String, along: Boolean = false) {
 		val again = !s.isDraft
 		page.over = null
-		if (to == s.stamp && !s.isDirty || to == Stamp.NONE && s.isDraft && s.postTo == null) return // nothing to do
+		if (to == s.stamp && !s.changed && !s.isDraft && s.postTo == null || to == Stamp.NONE && s.isDraft && s.postTo == null) return // nothing to do
 		app.scope.launch {
-			app.storyStore.stampFor(s.localId, to.takeUnless { it == Stamp.NONE && s.isDraft })
+			val alone = !along && s.goesAlone(to)
+			app.storyStore.stampFor(s.localId, to.takeUnless { it == Stamp.NONE && s.isDraft }, alone)
 			if (to == Stamp.NONE && s.isDraft) SyncWorker.unpost(context.applicationContext, s.localId)
-			else { post(listOf(s.localId)); if (to != Stamp.NONE) page.over = StoryPage.Over.Posted(to, again) }
+			else { post(listOf(s.localId)); if (to != Stamp.NONE && !alone) page.over = StoryPage.Over.Posted(to, again) }
 		}
 	}
 
@@ -173,19 +175,19 @@ private fun WritingPage(page: StoryPage, s: LocalStory, settings: CaptureSetting
 				Text(line.text, style = MaterialTheme.typography.bodySmall, color = if (line.bad) c.stamp else c.onDeskSoft, maxLines = 2, overflow = TextOverflow.Ellipsis,
 					modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
 				Menu(page, s, onPreview, onRemove = { confirmRemove = true })
-				val waiting = s.postTo != null
+				val going = s.postTo?.takeUnless { it == Stamp.NONE || s.stampOnly }
 				Button(
-					onClick = { if (waiting && s.postTo != Stamp.NONE) page.over = StoryPage.Over.Posted(s.postTo!!, !s.isDraft) else page.over = StoryPage.Over.Post },
+					onClick = { page.over = if (going != null) StoryPage.Over.Posted(going, !s.isDraft) else StoryPage.Over.Post },
 					enabled = s.conflict == null && !(s.slug == null && s.doc.isUntouched), shape = RoundedCornerShape(6.dp), contentPadding = PaddingValues(horizontal = 18.dp),
 					colors = ButtonDefaults.buttonColors(disabledContainerColor = c.onDesk.copy(alpha = 0.12f), disabledContentColor = c.onDeskSoft)
-				) { Text(if (waiting && s.postTo != Stamp.NONE) "Waiting" else if (s.isDraft) "Post" else if (s.isDirty) "Update" else "Posted") }
+				) { Text(if (going != null) "Waiting" else if (s.isDraft) "Post" else if (s.changed) "Update" else "Posted") }
 			}
 		}
 
 		Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
 			if (s.docSync == SyncState.ERROR && s.conflict == null) Column(Modifier.padding(horizontal = 20.dp)) {
 				ErrorText(s.syncError ?: "It didn’t reach your site.")
-				TextButton(onClick = { if (s.isDraft && s.postTo == null) SyncWorker.save(context.applicationContext, s) else post(listOf(s.localId)) }, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
+				TextButton(onClick = { if (s.postTo == null) SyncWorker.save(context.applicationContext, s) else post(listOf(s.localId)) }, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
 			}
 			s.conflict?.let { TwoVersions(s, it.str("updatedAt"), page, post) }
 
@@ -256,6 +258,7 @@ private fun Menu(page: StoryPage, s: LocalStory, onPreview: () -> Unit, onRemove
 			Entry("Read it back", onPreview)
 			Entry("Details") { page.over = StoryPage.Over.Details }
 			if (s.doc.blocks.size > 1) Entry("Arrange") { page.over = StoryPage.Over.Arrange }
+			s.posted?.takeIf { s.changed && s.postTo == null }?.let { Entry("Put back what readers have") { page.putBack(it) } }
 			Entry("Take it off this phone", onRemove)
 		}
 	}
@@ -271,7 +274,7 @@ private fun TwoVersions(s: LocalStory, theirs: String?, page: StoryPage, post: (
 	fun choose(mine: Boolean) = app.scope.launch {
 		busy = true
 		runCatching { app.syncEngine.resolveConflict(s.localId, keepMine = mine) }.onSuccess { now ->
-			if (mine) { if (now.isDraft && now.postTo == null) SyncWorker.save(context.applicationContext, now) else post(listOf(s.localId)) }
+			if (mine) { if (now.postTo == null) SyncWorker.save(context.applicationContext, now) else post(listOf(s.localId)) }
 		}
 		busy = false
 	}

@@ -135,6 +135,9 @@ class StoryPage(private val app: CaptureApp, val localId: String) {
 		}
 	}
 
+	/** Drop the changes that wait for Update: back to [posted], what readers have. */
+	fun putBack(posted: JsonObject) = take("Back to what readers have", { posted }, { _, mine -> mine })
+
 	private fun offer(next: Slip) { slip?.let { forget(it) }; slip = next }
 	private fun forget(s: Slip) { if (s.files.isNotEmpty()) app.scope.launch { s.files.forEach { app.blobStore.delete(it) } } }
 

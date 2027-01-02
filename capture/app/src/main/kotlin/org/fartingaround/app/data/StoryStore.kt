@@ -15,9 +15,11 @@ import org.fartingaround.app.model.objs
 import org.fartingaround.app.model.str
 import org.fartingaround.app.model.strs
 import org.fartingaround.app.model.int
+import org.fartingaround.app.model.keepingPosted
 import org.fartingaround.app.model.long
 import org.fartingaround.app.model.with
 import org.fartingaround.app.model.withStrings
+import org.fartingaround.app.net.ApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +90,7 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 		ensureLoaded()
 		return mutex.withLock {
 			val current = _stories.value[localId] ?: return@withLock null
-			val next = transform(current).copy(updatedAt = nowIso())
+			val next = transform(current).keepingPosted(current).copy(updatedAt = nowIso())
 			writeFile(next)
 			_stories.value = _stories.value + (localId to next)
 			next
@@ -102,9 +104,10 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 	/**
 	 * Choose who gets the story: a [org.fartingaround.app.model.Stamp]. It goes
 	 * out with the next send, now or when there is signal. Null thinks better of it.
+	 * [alone] changes only who sees a posted story: its changes go on waiting.
 	 */
-	suspend fun stampFor(localId: String, to: String?): LocalStory? = update(localId) { s ->
-		s.copy(postTo = to, syncError = null, docSync = if (s.docSync == SyncState.ERROR) SyncState.LOCAL else s.docSync)
+	suspend fun stampFor(localId: String, to: String?, alone: Boolean = false): LocalStory? = update(localId) { s ->
+		s.copy(postTo = to, stampOnly = alone && to != null, syncError = null, docSync = if (s.docSync == SyncState.ERROR) SyncState.LOCAL else s.docSync)
 	}
 
 	/** Forget the local copy and any bytes it still holds. The server copy is untouched. */
@@ -125,7 +128,8 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 	 * nothing unsynced is replaced; one with local edits is left alone (the
 	 * next sync will raise the conflict properly). Returns the local story.
 	 */
-	suspend fun upsertFromServer(server: JsonObject): LocalStory? {
+	suspend fun upsertFromServer(site: ApiClient.SiteStory): LocalStory? {
+		val server = site.newest
 		ensureLoaded()
 		val slug = server.str("slug") ?: return null
 		val updatedAt = server.str("updatedAt")
@@ -133,9 +137,9 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 		return mutex.withLock {
 			val existing = _stories.value.values.firstOrNull { it.slug == slug }
 			val next = when {
-				existing == null -> LocalStory(localId = newId(), slug = slug, baseUpdatedAt = updatedAt, doc = server, docSync = SyncState.SYNCED, createdAt = server.str("createdAt") ?: now, updatedAt = now)
+				existing == null -> LocalStory(localId = newId(), slug = slug, baseUpdatedAt = updatedAt, doc = server, posted = site.posted, docSync = SyncState.SYNCED, createdAt = server.str("createdAt") ?: now, updatedAt = now)
 				existing.isDirty -> return@withLock existing
-				else -> existing.copy(doc = server, baseUpdatedAt = updatedAt, docSync = SyncState.SYNCED, syncError = null, conflict = null, updatedAt = now)
+				else -> existing.copy(doc = server, posted = site.posted, baseUpdatedAt = updatedAt, docSync = SyncState.SYNCED, syncError = null, conflict = null, conflictPosted = null, updatedAt = now)
 			}
 			writeFile(next)
 			_stories.value = _stories.value + (next.localId to next)

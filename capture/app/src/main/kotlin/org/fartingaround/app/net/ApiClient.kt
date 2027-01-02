@@ -43,11 +43,21 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 		private val JSON = "application/json; charset=utf-8".toMediaType()
 	}
 
+	/** A story as the site has it: what readers get (or the draft itself), and the newer version that waits for Update, if there is one. */
+	data class SiteStory(val story: JsonObject, val waiting: JsonObject?) {
+		/** The one to go on with. Its `updatedAt` is the story's version. */
+		val newest: JsonObject get() = waiting ?: story
+		/** What readers have, when that is something older. */
+		val posted: JsonObject? get() = if (waiting != null) story else null
+	}
+
 	/** Outcome of a conditional PUT. */
 	sealed class PutResult {
-		data class Saved(val story: JsonObject) : PutResult()
-		/** The server has a newer copy; nothing was written. */
-		data class Conflict(val current: JsonObject) : PutResult()
+		data class Saved(val now: SiteStory) : PutResult()
+		/** The server has a newer copy; nothing was written. [posted] as in [SiteStory]. */
+		data class Conflict(val current: JsonObject, val posted: JsonObject?) : PutResult()
+		/** The site is from before it could do this. */
+		data object Unknown : PutResult()
 	}
 
 	/** Bearer-authenticated base for one sync run. */
@@ -72,10 +82,12 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 		}
 
 		/** GET /api/v1/stories/:slug → the full author's copy. */
-		suspend fun getStory(slug: String): JsonObject {
+		suspend fun getStory(slug: String): SiteStory {
 			val req = auth(Request.Builder().url("$base/api/v1/stories/$slug")).get().build()
-			return execute(req, "get story").jsonObject["story"]!!.jsonObject
+			return execute(req, "get story").jsonObject.siteStory()
 		}
+
+		private fun JsonObject.siteStory() = SiteStory(this["story"]!!.jsonObject, this["waiting"] as? JsonObject)
 
 		/** POST /api/v1/stories → the created story (server picks the slug). */
 		suspend fun createStory(doc: JsonObject): JsonObject {
@@ -84,12 +96,20 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 		}
 
 		/**
-		 * PUT /api/v1/stories/:slug, conditional on [ifMatch] (the `updatedAt`
-		 * our copy came from). 409 comes back as [PutResult.Conflict] rather
+		 * PUT /api/v1/stories/:slug, conditional on [ifMatch] (the version our
+		 * copy came from). A posted story's readers get what it carries. 409 comes back as [PutResult.Conflict] rather
 		 * than an exception because it's an expected outcome, not a failure.
 		 */
-		suspend fun putStory(slug: String, doc: JsonObject, ifMatch: String?, force: Boolean = false): PutResult = withContext(Dispatchers.IO) {
-			val url = "$base/api/v1/stories/$slug" + if (force) "?force=1" else ""
+		suspend fun putStory(slug: String, doc: JsonObject, ifMatch: String?, force: Boolean = false): PutResult =
+			put("$base/api/v1/stories/$slug" + if (force) "?force=1" else "", doc, ifMatch, force)
+
+		/** PUT …/waiting: keep changes to a posted story beside it, for Update. Readers go on getting what they had. */
+		suspend fun putWaiting(slug: String, doc: JsonObject, ifMatch: String?): PutResult = put("$base/api/v1/stories/$slug/waiting", doc, ifMatch)
+
+		/** PUT …/stamp: change who sees a posted story, and nothing else. */
+		suspend fun putStamp(slug: String, to: String, ifMatch: String?): PutResult = put("$base/api/v1/stories/$slug/stamp", buildJsonObject { put("stamp", to) }, ifMatch)
+
+		private suspend fun put(url: String, doc: JsonObject, ifMatch: String?, force: Boolean = false): PutResult = withContext(Dispatchers.IO) {
 			val b = auth(Request.Builder().url(url)).put(doc.toString().toRequestBody(JSON))
 			if (ifMatch != null && !force) b.header("If-Match", "\"$ifMatch\"")
 			val res = try { http.newCall(b.build()).execute() } catch (e: java.io.IOException) {
@@ -99,9 +119,11 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 				val text = it.body?.string() ?: ""
 				val body = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull()
 				when {
-					it.code == 409 && body?.get("current") is JsonObject -> PutResult.Conflict(body["current"]!!.jsonObject)
+					it.code == 409 && body?.get("current") is JsonObject -> PutResult.Conflict(body["current"]!!.jsonObject, body["posted"] as? JsonObject)
+					// Its own "no such story" says so in JSON. Without that, it is the address it doesn't know.
+					it.code in setOf(404, 405) && body?.get("error") == null -> PutResult.Unknown
 					!it.isSuccessful -> throw ApiException("save story failed: ${it.code} ${text.take(200)}", it.code, body?.get("error")?.jsonPrimitive?.content)
-					else -> PutResult.Saved(body!!["story"]!!.jsonObject)
+					else -> PutResult.Saved(body!!.siteStory())
 				}
 			}
 		}

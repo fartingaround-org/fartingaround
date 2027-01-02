@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit
  *
  * There are two kinds of job. A *post* ([post]) is someone pressing Post: it
  * goes on any connection, and waits for one when there is none. A *save*
- * ([save]) is a draft looking after itself, so it can be picked up on the
- * laptop; one with film in it waits for Wi-Fi.
+ * ([save]) is a story looking after itself, so it can be picked up on the
+ * laptop: a draft, or changes to a posted one that wait for Update. One with film in it waits for Wi-Fi.
  *
  * Not reaching the site is tried again by itself, further and further apart.
  * Anything else stops: the error is on the story (and the pending media item)
@@ -61,7 +61,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 			// It went out by itself, some time after Post was pressed: say so.
 			val waited = System.currentTimeMillis() - inputData.getLong(KEY_ASKED_AT, 0)
 			if (before.postTo in setOf(Stamp.EVERYONE, Stamp.MEMBERS) && after.postTo == null && waited > WORTH_SAYING_MS) {
-				notify("It’s out: $title", if (after.isPrivate) "Your members have it." else "Everyone can see it.", android.R.drawable.stat_sys_upload_done)
+				notify(if (before.stampOnly) "New stamp: $title" else "It’s out: $title", if (after.isPrivate) "Your members have it." else "Everyone can see it.", android.R.drawable.stat_sys_upload_done)
 			}
 			Result.success()
 		} catch (e: CancellationException) {
@@ -142,9 +142,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 		/** Thought better of it: stop waiting. */
 		fun unpost(context: Context, localId: String) { WorkManager.getInstance(context).cancelUniqueWork("sync-$localId") }
 
-		/** A draft put down for now: let the site have it too. */
+		/** Put down for now: let the site have it too. Readers of a posted story see nothing new. */
 		fun save(context: Context, story: LocalStory) {
-			if (!story.isDirty || !story.isDraft || story.postTo != null || story.conflict != null) return
+			if (!story.isDirty || story.postTo != null || story.conflict != null) return
 			val film = story.pending.any { it.kind == "video" }
 			enqueue(
 				context, "save-${story.localId}", story.localId, quiet = true,

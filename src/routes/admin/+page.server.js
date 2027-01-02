@@ -3,7 +3,7 @@ import { blockId } from '#lib/blocks.js';
 import { commentCounts } from '#lib/server/comments.js';
 import { getDb } from '#lib/server/db.js';
 import { listDrafts } from '#lib/server/drafts.js';
-import { listStories, putStory, toSlug, uniqueSlug } from '#lib/server/stories.js';
+import { listStories, listWaiting, putStory, toSlug, uniqueSlug } from '#lib/server/stories.js';
 import { isPrivate } from '#lib/story-access.js';
 import { isNote, storyLabel } from '#lib/story-label.js';
 import { matchesSearch, searchTerms } from '#lib/story-search.js';
@@ -27,7 +27,7 @@ function firstPhotos(s) {
 export const load = async ({ url }) => {
 	const q = url.searchParams.get('q')?.trim() ?? '';
 	const terms = searchTerms(q);
-	const [all, counts] = await Promise.all([listStories(), commentCounts(await getDb())]);
+	const [all, counts, waiting] = await Promise.all([listStories(), commentCounts(await getDb()), listWaiting()]);
 	const cards = all
 		.filter((s) => matchesSearch(s, terms))
 		.map((s) => ({
@@ -42,6 +42,8 @@ export const load = async ({ url }) => {
 			draft: !!s.draft,
 			kind: /** @type {'public' | 'private'} */ (isPrivate(s) ? 'private' : 'public'),
 			comments: counts.get(s.slug) ?? 0,
+			/** When changes that wait for Update were last saved. */
+			waitingAt: waiting.get(s.slug) ?? '',
 			updatedAt: s.updatedAt
 		}));
 	return {

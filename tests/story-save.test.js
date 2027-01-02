@@ -19,13 +19,16 @@ const story = (over = {}) => ({
 	createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-02T00:00:00.000Z', astro: { moon: 1 }, ...over
 });
 
-test('an autosave keeps a draft a draft and leaves who can see it alone, whatever it asks for', () => {
+test('an autosave keeps a draft a draft, a posted story posted, and who can see it as it was, whatever it asks for', () => {
 	for (const draft of [false, true, undefined, 0]) {
 		for (const visibility of ['public', 'private', undefined, 'nonsense']) {
 			const next = mergeSave(story(), { ...contentOf(story({ title: 'New' })), autosave: true, draft, visibility });
 			assert.equal(next.draft, true);
 			assert.equal(next.visibility, 'private');
 			assert.equal(next.title, 'New');
+			const posted = mergeSave(story({ draft: false }), { ...contentOf(story({ title: 'New' })), autosave: true, draft, visibility });
+			assert.equal(posted.draft, false);
+			assert.equal(posted.visibility, 'private');
 		}
 	}
 });
@@ -75,17 +78,18 @@ test('a conditional write only lands on the version it was based on, and never b
 	const v = (/** @type {number} */ n, over = {}) => story({ updatedAt: `2026-04-0${n}T00:00:00.000Z`, title: `v${n}`, ...over });
 
 	assert.equal(await writeStoryRow(db, v(1)), true);
+	assert.equal(await writeStoryRow(db, v(9)), false, 'a new story never lands on one that is there');
 	// laptop and phone both started from version 1; the phone posts first
-	assert.equal(await writeStoryRow(db, v(2, { draft: false }), v(1).updatedAt), true);
-	assert.equal(await writeStoryRow(db, v(3), v(1).updatedAt), false);
+	assert.equal(await writeStoryRow(db, v(2, { draft: false }), { updatedAt: v(1).updatedAt }), true);
+	assert.equal(await writeStoryRow(db, v(3), { updatedAt: v(1).updatedAt }), false);
 	assert.equal((await stored()).title, 'v2');
 	assert.equal((await stored()).draft, false);
 	assert.equal((await db.get('SELECT draft FROM stories'))?.draft, 0);
 
-	assert.equal(await writeStoryRow(db, v(3, { date: '2027-01-01' }), v(2).updatedAt), true);
+	assert.equal(await writeStoryRow(db, v(3, { date: '2027-01-01' }), { updatedAt: v(2).updatedAt }), true);
 	assert.equal((await db.get('SELECT date FROM stories'))?.date, '2027-01-01');
 
 	await db.run('DELETE FROM stories WHERE slug = ?', ['s']);
-	assert.equal(await writeStoryRow(db, v(4), v(3).updatedAt), false);
+	assert.equal(await writeStoryRow(db, v(4), { updatedAt: v(3).updatedAt }), false);
 	assert.equal(await stored(), null);
 });

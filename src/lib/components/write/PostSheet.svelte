@@ -10,7 +10,7 @@
 	/**
 	 * @type {{
 	 *   stored: { draft: boolean, visibility: 'public' | 'private' }, start: 'public' | 'private', members: number,
-	 *   changed: boolean, address: string, onpost: (to: 'public' | 'private' | 'draft') => void
+	 *   changed: boolean, address: string, onpost: (to: 'public' | 'private' | 'draft', along?: boolean) => void
 	 * }}
 	 *   stored: who sees it now. start: the stamp a new story starts with. changed: readers don't have the latest. address: where it will live
 	 */
@@ -45,8 +45,11 @@
 		return out;
 	});
 	const onMap = $derived(!!publicCoords(story.coords, editor.precision));
+	/** A new stamp on a posted story, which goes on without the changes that wait. */
+	const alone = $derived(was && (changed || left > 0) && to !== 'draft' && to !== stored.visibility);
 	const word = $derived.by(() => {
 		if (to === 'draft') return was ? 'Take it back' : 'Leave it on the desk';
+		if (alone) return `Give it to ${to === 'public' ? 'everyone' : 'members'}`;
 		if (left) return 'Post it when it’s all up';
 		const who = to === 'public' ? 'everyone' : 'members';
 		if (!was) return `Post to ${who}`;
@@ -68,9 +71,14 @@
 			</label>
 		{/each}
 	</fieldset>
-	{#if to !== 'draft'}
+	{#if to === 'draft' && was && changed}
+		<ul><li><Icon n="words" /><span>The draft keeps your newest words, not the ones readers had.</span></li></ul>
+	{:else if to !== 'draft'}
 		<ul>
-			{#if left}
+			{#if alone}
+				<li><Icon n="words" /><span>Only who sees it changes. What you’ve written since you posted still waits for Update.
+					<button type="button" class="d-link" onclick={() => { editor.close(); onpost(to, true); }}>Send that too</button></span></li>
+			{:else if left}
 				<li><Icon n="warn" /><span>
 					{#if failed}{failed} of {left} {left === 1 ? 'file' : 'files'} didn’t go up. I’ll try again, and it posts itself after that.
 					{:else}{left === 1 ? 'One file is' : `${left} files are`} still on the way up. It posts itself after that.{/if}

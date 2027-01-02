@@ -9,6 +9,10 @@ import kotlinx.serialization.json.JsonObject
  * Choosing a stamp does not change the document. It is kept beside it in
  * [LocalStory.postTo] until the site has the story, so a story waiting for
  * signal is still a draft, and saying "not after all" leaves nothing to undo.
+ *
+ * Words written in a posted story wait for Update. The phone saves them to the
+ * site like a draft's, where they are kept beside what readers have, and the
+ * laptop shows the same ones. The rules are in docs/models/waiting-changes.als.
  */
 
 /** The three stamps, as the site spells them. */
@@ -32,19 +36,45 @@ fun JsonObject.stamped(to: String?): JsonObject = when (to) {
 /** What only the site decides about a story. */
 private val FROM_THE_SITE = listOf("slug", "draft", "visibility", "publishedAt", "createdAt", "updatedAt")
 
+/** These words, in the story as the site has it now. */
+fun JsonObject.inPlaceOf(theirs: JsonObject): JsonObject = FROM_THE_SITE.fold(this) { d, k -> d.with(k, theirs[k]) }
+
 /**
  * The site has [saved], made from [sent]; `this` is the story as it is now.
+ * [posted] is what readers have, when [saved] waits for Update.
  * Anything written here while it was on its way stays, as a change the site
  * doesn't have yet. Only an untouched story takes the site's copy whole.
  */
-fun LocalStory.afterPush(sent: LocalStory, saved: JsonObject): LocalStory {
+fun LocalStory.afterPush(sent: LocalStory, saved: JsonObject, posted: JsonObject? = null): LocalStory {
 	val next = copy(
 		askedToCreate = false, slug = saved.str("slug"), baseUpdatedAt = saved.str("updatedAt"),
-		postTo = postTo.takeIf { it != sent.postTo }, syncError = null, conflict = null
+		postTo = postTo.takeIf { it != sent.postTo }, stampOnly = stampOnly && postTo != sent.postTo,
+		syncError = null, conflict = null, conflictPosted = null
 	)
-	if (doc == sent.doc && pending.isEmpty()) return next.copy(doc = saved, docSync = SyncState.SYNCED)
-	return next.copy(doc = FROM_THE_SITE.fold(doc) { d, k -> d.with(k, saved[k]) }, docSync = SyncState.LOCAL)
+	if (doc == sent.doc && pending.isEmpty()) return next.copy(doc = saved, posted = posted, docSync = SyncState.SYNCED)
+	return next.copy(doc = doc.inPlaceOf(saved), posted = (posted ?: saved).takeUnless { it.bool("draft") == true }, docSync = SyncState.LOCAL)
 }
+
+/**
+ * Only the stamp of [sent] went on. The words here stay as they are, and so
+ * does whether the site has them. [newest] and [posted] are as in [afterPush].
+ */
+fun LocalStory.afterStamp(sent: LocalStory, newest: JsonObject, posted: JsonObject?): LocalStory = copy(
+	doc = doc.inPlaceOf(newest), baseUpdatedAt = newest.str("updatedAt"),
+	posted = if (changed) posted ?: newest else null,
+	postTo = postTo.takeIf { it != sent.postTo }, stampOnly = stampOnly && postTo != sent.postTo, syncError = null
+)
+
+/** After a change made here: when it is the first since the story was posted, [before] is what readers have. */
+fun LocalStory.keepingPosted(before: LocalStory): LocalStory = when {
+	isDraft -> if (posted == null) this else copy(posted = null)
+	posted == null && !before.isDraft && before.docSync == SyncState.SYNCED && before.pending.isEmpty() &&
+		docSync == SyncState.LOCAL && doc != before.doc -> copy(posted = before.doc)
+	else -> this
+}
+
+/** Choosing [to] changes who sees the story and leaves the changes waiting. */
+fun LocalStory.goesAlone(to: String) = changed && to != Stamp.NONE && to != stamp
 
 /**
  * Whether [theirs] is what we sent ([sent]), come back to us: the signal can go
@@ -73,12 +103,15 @@ fun LocalStory.whereabouts(online: Boolean): Whereabouts {
 		slug == null && postTo == null && pending.isEmpty() && doc.isUntouched -> Whereabouts("A clean page")
 		conflict != null -> Whereabouts("Changed in two places", bad = true)
 		docSync == SyncState.ERROR -> Whereabouts(if (postTo != null) "It didn’t go out" else "It didn’t reach your site", bad = true)
+		postTo != null && stampOnly -> Whereabouts(if (online) "Changing who sees it" else "Changes who sees it when there’s signal")
 		postTo == Stamp.NONE -> Whereabouts(if (online) "Taking it back" else "Comes back when there’s signal")
 		postTo != null && !online -> Whereabouts("Posts itself when there’s signal")
 		postTo != null && docSync != SyncState.SYNCING && syncError != null -> Whereabouts("Your site isn’t answering. Still trying")
 		postTo != null -> Whereabouts("Posting now$files")
 		docSync == SyncState.SYNCING -> Whereabouts("Saving to your site$files")
-		!isDraft && isDirty -> Whereabouts("Changes not posted yet")
+		changed && isDirty -> Whereabouts("Saved on this phone. Waits for Update")
+		changed -> Whereabouts("Saved. Waits for Update")
+		!isDraft && isDirty -> Whereabouts("Back to what readers have")
 		isDraft && isDirty -> Whereabouts("Saved on this phone")
 		isDraft -> Whereabouts("Saved here and on your site")
 		isPrivate -> Whereabouts("Out, for members")
@@ -91,10 +124,11 @@ fun LocalStory.postWord(to: String, online: Boolean): String {
 	val who = if (to == Stamp.EVERYONE) "everyone" else "members"
 	return when {
 		to == Stamp.NONE -> if (isDraft) "Keep it to myself" else "Take it back"
-		to == stamp && !isDirty -> "Leave it as it is"
+		to == stamp && !changed -> "Leave it as it is"
+		goesAlone(to) -> if (online) "Give it to $who" else "Change it when there’s signal"
 		!online -> "Post it when there’s signal"
 		isDraft -> "Post to $who"
-		isDirty -> "Update for $who"
+		changed -> "Update for $who"
 		else -> "Give it to $who"
 	}
 }

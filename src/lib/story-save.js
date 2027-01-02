@@ -5,9 +5,10 @@
  * There are two kinds of save:
  *  - an ordinary one, when the author presses the button: it sends the
  *    story's content and who can see it;
- *  - an autosave, which nobody pressed. It may only ever update a draft and
- *    leave it a draft. It can't post a story, take one back or change who
- *    sees it, whatever its payload says, so half a sentence never goes live.
+ *  - an autosave, which nobody pressed. It can't post a story, take one back
+ *    or change who sees it, whatever its payload says. A draft's goes into the
+ *    draft; a posted story's is kept beside what readers have until Update is
+ *    pressed (docs/models/waiting-changes.als). Half a sentence never goes live.
  */
 import { withoutPending } from './pending.js';
 import { visibilityOf } from './story-access.js';
@@ -15,8 +16,7 @@ import { visibilityOf } from './story-access.js';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * The part of a story that saves by itself while it is a draft: everything
- * but who can see it, and nothing that is still on its way up. Also the body
+ * The part of a story that saves by itself: everything but who can see it, and nothing that is still on its way up. Also the body
  * the editor sends.
  * @param {import('./types.js').Story} story
  */
@@ -31,7 +31,7 @@ export function contentOf(story) {
 		coverImageId: story.coverImageId || '',
 		coverFocus: story.coverFocus || { x: 0.5, y: 0.5 },
 		tags: story.tags || [],
-		blocks: withoutPending(story.blocks)
+		blocks: withoutPending(story.blocks ?? [])
 	};
 }
 
@@ -54,7 +54,7 @@ export function mergeSave(existing, payload) {
 		coverImageId: payload.coverImageId ?? '',
 		coverFocus: normalizeFocus(payload.coverFocus),
 		tags: Array.isArray(payload.tags) ? payload.tags : [],
-		draft: payload.autosave ? true : !!payload.draft,
+		draft: payload.autosave ? !!existing.draft : !!payload.draft,
 		// Unset in the payload → `existing.visibility` from the spread above stands.
 		...(visibility ? { visibility } : {}),
 		blocks: Array.isArray(payload.blocks) ? payload.blocks : []
@@ -70,6 +70,16 @@ export function mergeSave(existing, payload) {
  */
 export function changesNothing(existing, next) {
 	return JSON.stringify(existing) === JSON.stringify(next);
+}
+
+/**
+ * Whether two versions are the same to the person who wrote them: the same
+ * content, whoever can see it and whenever it was saved.
+ * @param {import('./types.js').Story} a @param {import('./types.js').Story} b
+ */
+export function sameWords(a, b) {
+	const words = (/** @type {import('./types.js').Story} */ s) => JSON.stringify([contentOf(s), s.weather ?? null, s.astro ?? null]);
+	return words(a) === words(b);
 }
 
 /**

@@ -14,7 +14,7 @@
  * a separate, no-auth path is the right fit.)
  */
 
-import { getStory } from '#lib/server/stories.js';
+import { getStoryAndWaiting } from '#lib/server/stories.js';
 import { serveObject } from '#lib/server/serve.js';
 import { isCaptureRequest } from '#lib/server/auth-token.js';
 import { canReadStory, isPrivate } from '#lib/story-access.js';
@@ -27,15 +27,28 @@ function notFound(/** @type {string} */ msg, /** @type {object} */ detail) {
 	});
 }
 
+/** @param {import('#lib/types.js').Story} story @param {string} id @returns {{ key: string, mimeType?: string } | null} */
+function clipIn(story, id) {
+	for (const b of story.blocks || []) {
+		if (b.type === 'audio' && b.id === id) return { key: b.r2Key, mimeType: b.mimeType };
+		if (b.type === 'dump') {
+			const clip = (b.photos || []).find((p) => p.audio?.id === id)?.audio;
+			if (clip) return { key: clip.key, mimeType: clip.mimeType };
+		}
+	}
+	return null;
+}
+
 /** @type {import('./$types').RequestHandler} */
 export async function GET({ params, request, locals, url }) {
-
-	const story = await getStory(params.slug);
-	if (!story) return notFound('story_not_found', { slug: params.slug });
+	const both = await getStoryAndWaiting(params.slug);
+	const story = both?.story;
+	if (!both || !story) return notFound('story_not_found', { slug: params.slug });
 	// Drafts are for the admin, or the phone with its bearer token (it plays and
 	// transcribes its own clips). To anyone else a draft gets the same answer as a
 	// story that does not exist, so a guessed address cannot confirm there is one.
-	if (story.draft && !locals.isAdmin && !isCaptureRequest(request)) {
+	const author = locals.isAdmin || isCaptureRequest(request);
+	if (story.draft && !author) {
 		return notFound('story_not_found', { slug: params.slug });
 	}
 	// Private stories: invited members only. Same answer as a missing story.
@@ -43,21 +56,10 @@ export async function GET({ params, request, locals, url }) {
 		return notFound('story_not_found', { slug: params.slug });
 	}
 
-	/** @type {{ key: string, mimeType?: string } | null} */
-	let found = null;
-	for (const b of story.blocks || []) {
-		if (b.type === 'audio' && b.id === params.blockId) {
-			found = { key: b.r2Key, mimeType: b.mimeType };
-			break;
-		}
-		if (b.type === 'dump') {
-			const p = (b.photos || []).find((p) => p.audio?.id === params.blockId);
-			if (p?.audio) {
-				found = { key: p.audio.key, mimeType: p.audio.mimeType };
-				break;
-			}
-		}
-	}
+	let found = clipIn(story, params.blockId);
+	// A recording in changes that wait for Update is the author's alone.
+	const unposted = !found && author && both.waiting ? clipIn(both.waiting, params.blockId) : null;
+	found ??= unposted;
 	if (!found) {
 		return notFound('block_not_found', {
 			slug: params.slug,
@@ -68,8 +70,8 @@ export async function GET({ params, request, locals, url }) {
 
 	const res = await serveObject(request, found.key, {
 		mime: found.mimeType || 'application/octet-stream',
-		// A private story's media must never sit in a shared cache.
-		cacheControl: isPrivate(story) || story.draft ? PRIVATE_CACHE : 'public, max-age=86400'
+		// A private story's media, or what isn't posted, must never sit in a shared cache.
+		cacheControl: isPrivate(story) || story.draft || unposted ? PRIVATE_CACHE : 'public, max-age=86400'
 	});
 	if (res.status === 404) {
 		return notFound('object_not_found', { slug: params.slug, blockId: params.blockId, key: found.key });

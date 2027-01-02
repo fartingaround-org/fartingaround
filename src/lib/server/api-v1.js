@@ -4,6 +4,7 @@
  * instance. Auth is the admin cookie (same origin) or the bearer token.
  */
 import { corsHeaders, isCaptureRequest } from './auth-token.js';
+import { StoryConflict, StoryGone } from './stories.js';
 
 export { corsHeaders };
 
@@ -52,6 +53,32 @@ export async function readJson(request) {
 		return v && typeof v === 'object' ? /** @type {Record<string, any>} */ (v) : {};
 	} catch {
 		return {};
+	}
+}
+
+/**
+ * The version of a story the client's copy was based on: `If-Match`, or
+ * `baseUpdatedAt` in the body.
+ * @param {Request} request @param {Record<string, any>} body
+ * @returns {string | undefined}
+ */
+export function baseOf(request, body) {
+	const ifMatch = request.headers.get('if-match');
+	if (ifMatch) return ifMatch.replace(/^W\//, '').replace(/^"|"$/g, '');
+	return typeof body.baseUpdatedAt === 'string' ? body.baseUpdatedAt : undefined;
+}
+
+/**
+ * Save something, answering the two ways it can be refused.
+ * @param {Request} request @param {string} slug @param {() => Promise<Response>} save
+ */
+export async function whenSaving(request, slug, save) {
+	try {
+		return await save();
+	} catch (e) {
+		if (e instanceof StoryConflict) return fail(request, 409, 'conflict', { current: e.current, posted: e.posted });
+		if (e instanceof StoryGone) return fail(request, 404, 'story_not_found', { slug });
+		throw e;
 	}
 }
 

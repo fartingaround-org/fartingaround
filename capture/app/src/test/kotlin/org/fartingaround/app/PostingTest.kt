@@ -12,10 +12,13 @@ import org.fartingaround.app.model.SyncState
 import org.fartingaround.app.model.addPhotos
 import org.fartingaround.app.model.addPhotosAfter
 import org.fartingaround.app.model.afterPush
+import org.fartingaround.app.model.afterStamp
 import org.fartingaround.app.model.blocks
 import org.fartingaround.app.model.bool
 import org.fartingaround.app.model.insertAfter
 import org.fartingaround.app.model.Typed
+import org.fartingaround.app.model.goesAlone
+import org.fartingaround.app.model.keepingPosted
 import org.fartingaround.app.model.isOurs
 import org.fartingaround.app.model.isUntouched
 import org.fartingaround.app.model.moveBlockTo
@@ -117,7 +120,10 @@ class PostingTest {
 		assertTrue(draft.copy(docSync = SyncState.ERROR, syncError = "no").whereabouts(true).bad)
 		val out = story("""{"draft":false,"visibility":"public"}""", SyncState.SYNCED)
 		assertEquals("Out, for everyone", out.whereabouts(true).text)
-		assertEquals("Changes not posted yet", out.copy(docSync = SyncState.LOCAL).whereabouts(true).text)
+		val waits = out.copy(posted = doc("{}"))
+		assertEquals("Saved. Waits for Update", waits.whereabouts(true).text)
+		assertEquals("Saved on this phone. Waits for Update", waits.copy(docSync = SyncState.LOCAL).whereabouts(true).text)
+		assertEquals("Changing who sees it", waits.copy(postTo = Stamp.MEMBERS, stampOnly = true).whereabouts(true).text)
 	}
 
 	@Test fun theButtonSaysWhatItWillDo() {
@@ -130,6 +136,62 @@ class PostingTest {
 		assertEquals("Give it to members", out.postWord(Stamp.MEMBERS, true))
 		assertEquals("Update for everyone", out.copy(docSync = SyncState.LOCAL).postWord(Stamp.EVERYONE, true))
 		assertEquals("Take it back", out.postWord(Stamp.NONE, true))
+		// With changes waiting, a new stamp goes on by itself.
+		val waits = out.copy(posted = doc("{}"))
+		assertEquals("Update for everyone", waits.postWord(Stamp.EVERYONE, true))
+		assertEquals("Give it to members", waits.postWord(Stamp.MEMBERS, true))
+		assertEquals("Change it when there’s signal", waits.postWord(Stamp.MEMBERS, false))
+		assertTrue(waits.goesAlone(Stamp.MEMBERS))
+		assertFalse(waits.goesAlone(Stamp.EVERYONE))
+		assertFalse(waits.goesAlone(Stamp.NONE))
+		assertFalse(out.goesAlone(Stamp.MEMBERS))
+		assertFalse(draft.goesAlone(Stamp.MEMBERS))
+	}
+
+	// ── Changes that wait for Update (docs/models/waiting-changes.als) ───────
+
+	private val out = story(saved.toString(), SyncState.SYNCED)
+	private fun LocalStory.typed(words: String) = copy(doc = doc.withWords("a", words), docSync = SyncState.LOCAL).keepingPosted(this)
+
+	@Test fun theFirstChangeRemembersWhatReadersHave() {
+		assertFalse(out.changed)
+		val one = out.typed("two")
+		assertEquals(out.doc, one.posted)
+		assertTrue(one.changed)
+		// The next one doesn't take the first for what readers have.
+		assertEquals(out.doc, one.typed("three").posted)
+		// Put back is not a change, though the site still has to hear of it.
+		val back = one.copy(doc = one.posted!!).keepingPosted(one)
+		assertFalse(back.changed)
+		assertTrue(back.isDirty)
+		assertNull("a draft has nothing waiting", draft.typed("x").posted)
+	}
+
+	@Test fun savedChangesGoOnWaiting() {
+		val sent = out.typed("two")
+		val waiting = sent.doc.with("updatedAt", "3")
+		val now = sent.afterPush(sent, waiting, posted = out.doc)
+		assertFalse(now.isDirty)
+		assertTrue(now.changed)
+		assertEquals("3", now.baseUpdatedAt)
+		// Typed on while an Update was on its way: what went out is what readers have.
+		val pressed = sent.copy(postTo = Stamp.EVERYONE)
+		val went = sent.doc.with("updatedAt", "4")
+		val more = pressed.typed("three").afterPush(pressed, went)
+		assertEquals("two", more.posted?.blocks?.get(0)?.str("body"))
+		assertTrue(more.changed)
+	}
+
+	@Test fun theStampAloneLeavesTheWordsWaiting() {
+		val sent = out.typed("two").copy(docSync = SyncState.SYNCED, postTo = Stamp.MEMBERS, stampOnly = true)
+		val readers = out.doc.with("visibility", "private").with("updatedAt", "5")
+		val now = sent.afterStamp(sent, sent.doc.with("visibility", "private").with("updatedAt", "5"), readers)
+		assertEquals(Stamp.MEMBERS, now.stamp)
+		assertEquals("two", now.doc.blocks[0].str("body"))
+		assertEquals(readers, now.posted)
+		assertNull(now.postTo)
+		assertFalse(now.stampOnly)
+		assertTrue(now.changed && !now.isDirty)
 	}
 
 	// ── Where things land ────────────────────────────────────────────────────

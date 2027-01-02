@@ -140,7 +140,7 @@ export async function POST({ url, locals }) {
 				await putStory({
 					.../** @type {any} */ (story),
 					coords: { lat: result.lat, lon: result.lon }
-				});
+				}, { keepWaiting: true });
 			}
 			geocoded++;
 		}

@@ -30,7 +30,7 @@
 
 	/**
 	 * @type {{ data: {
-	 *   story: import('#lib/types.js').Story, defaultVisibility: 'public' | 'private',
+	 *   story: import('#lib/types.js').Story, posted: import('#lib/types.js').Story | null, defaultVisibility: 'public' | 'private',
 	 *   precision: import('#lib/location-privacy.js').LocationPrecision, members: number, canListen: boolean
 	 * } }}
 	 */
@@ -54,18 +54,23 @@
 	let error = $state('');
 
 	// ── What is saved ────────────────────────────────────────────────────────
-	// A draft saves itself while it's being written. A story that has been
-	// posted doesn't: its changes wait for the Update button, so half a sentence
-	// never goes live. Who can see a story only ever changes with a button.
+	// It saves itself while it's being written. A draft is simply saved. Once a
+	// story has been posted, its changes are kept beside it and wait for the
+	// Update button, so half a sentence never goes live. The phone sees the same
+	// ones. Who can see a story only ever changes with a button.
+	// The rules: docs/models/waiting-changes.als.
 
 	/** The story's content as it would be sent. */
 	const content = $derived(JSON.stringify(contentOf(story)));
 	/** The content the server has. */
 	let savedContent = $state(untrack(() => content));
+	/** What readers have. Means nothing while it is a draft. */
+	// svelte-ignore state_referenced_locally
+	let readersHave = $state(JSON.stringify(contentOf(data.posted ?? data.story)));
 	/** Who can see the story, as the server has it. */
 	// svelte-ignore state_referenced_locally
 	let stored = $state({ draft: !!data.story.draft, visibility: visibilityNow(data.story) });
-	// The server `updatedAt` this editor's copy is based on. Sent with every
+	// The version this editor's copy is based on. Sent with every
 	// save so a story edited from the phone in the meantime isn't silently
 	// overwritten; the server answers 409 and the author chooses.
 	// svelte-ignore state_referenced_locally
@@ -77,7 +82,7 @@
 	let phase = $state(/** @type {import('#lib/client/autosave.js').Phase} */ ('saved'));
 	let online = $state(true);
 	/** @typedef {'public' | 'private' | 'draft'} Audience */
-	/** Somebody else's version, when ours couldn't be saved over it. @type {{ updatedAt: string, draft: boolean, visibility: 'public' | 'private', to: Audience | null } | null} */
+	/** Somebody else's version, when ours couldn't be saved over it. @type {{ updatedAt: string, readersHave: string, draft: boolean, visibility: 'public' | 'private', to: Audience | null, along: boolean } | null} */
 	let conflict = $state(null);
 	/** Stamped, and waiting for its files to finish going up. @type {'public' | 'private' | null} */
 	let queued = $state(null);
@@ -86,9 +91,8 @@
 
 	const autosave = createAutosave({
 		read: () => content,
-		send: sendDraft,
-		onPhase: (p) => (phase = p),
-		paused: untrack(() => !stored.draft)
+		send: sendQuietly,
+		onPhase: (p) => (phase = p)
 	});
 	$effect(() => {
 		void content;
@@ -103,7 +107,7 @@
 
 	let unsaved = $derived(content !== savedContent);
 	/** Posted, and readers don't have the latest. */
-	let changed = $derived(!stored.draft && unsaved);
+	let changed = $derived(!stored.draft && content !== readersHave);
 	const jobs = $derived(uploads.jobs);
 	const failed = $derived(jobs.filter((j) => j.state === 'failed').length);
 	/** How far the files have got, all together. */
@@ -115,13 +119,13 @@
 	/** The one line that says whether the work is safe. @type {{ text: string, bad?: boolean, ok?: boolean, act?: () => void }} */
 	let line = $derived.by(() => {
 		if (failed) return { bad: true, text: `${failed === 1 ? 'One file' : `${failed} files`} didn’t go up. Try again`, act: () => uploads.retry() };
-		if (sending) return { text: stored.draft ? 'Posting' : 'Saving' };
-		if (stored.draft && phase === 'retrying') return { bad: true, text: online ? 'Not saved yet. Trying again' : 'You’re offline. Not saved yet, so keep this page open' };
-		if (stored.draft && phase === 'paused') return { bad: true, text: 'Not saved' };
+		if (sending) return { text: stored.draft ? 'Posting' : 'Sending' };
+		if (phase === 'retrying') return { bad: true, text: online ? 'Not saved yet. Trying again' : 'You’re offline. Not saved yet, so keep this page open' };
+		if (phase === 'paused') return { bad: true, text: 'Not saved' };
 		if (!online) return { bad: true, text: 'You’re offline' };
 		if (jobs.length) return { text: `Sending ${files(jobs.length)}` };
-		if (stored.draft && (phase !== 'saved' || unsaved)) return { text: 'Saving' };
-		if (changed) return { bad: true, text: 'Changed, not posted yet' };
+		if (phase !== 'saved' || unsaved) return { text: 'Saving' };
+		if (changed) return { text: 'Saved. Waits for Update' };
 		return { ok: true, text: stored.draft ? (savedAt ? `Saved ${savedAt}` : 'Saves as you write') : 'Readers have the latest' };
 	});
 
@@ -140,7 +144,7 @@
 	/**
 	 * @typedef {{ ok: true }
 	 *   | { ok: false, why: 'unreachable' }
-	 *   | { ok: false, why: 'conflict', current: import('#lib/types.js').Story }
+	 *   | { ok: false, why: 'conflict', current: import('#lib/types.js').Story, posted: import('#lib/types.js').Story | null }
 	 *   | { ok: false, why: 'refused', message: string }} Sent
 	 */
 
@@ -171,7 +175,7 @@
 			savedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 			return { ok: true };
 		}
-		if (res.status === 409 && answer?.current) return { ok: false, why: 'conflict', current: answer.current };
+		if (res.status === 409 && answer?.current) return { ok: false, why: 'conflict', current: answer.current, posted: answer.posted ?? null };
 		if (res.status === 401) {
 			return { ok: false, why: 'refused', message: 'You’ve been signed out, so this isn’t saved. Sign in again in another tab, then come back and try again.' };
 		}
@@ -185,80 +189,78 @@
 		return { ok: false, why: 'unreachable' };
 	}
 
-	/** @param {import('#lib/types.js').Story} current @param {Audience | null} to what the author was doing, if it was a button */
-	function noteConflict(current, to) {
-		conflict = { updatedAt: current.updatedAt, draft: !!current.draft, visibility: visibilityNow(current), to };
+	/**
+	 * @param {Extract<Sent, { why: 'conflict' }>} sent
+	 * @param {Audience | null} to  what the author was doing, if it was a button
+	 */
+	function noteConflict({ current, posted }, to, along = false) {
+		conflict = {
+			updatedAt: current.updatedAt, readersHave: JSON.stringify(contentOf(posted ?? current)),
+			draft: !!current.draft, visibility: visibilityNow(current), to, along
+		};
 		queued = null;
 		view = 'write';
 	}
 
 	/** What the autosave calls. @param {string} doc */
-	async function sendDraft(doc) {
+	async function sendQuietly(doc) {
 		const sent = await send({ ...JSON.parse(doc), autosave: true });
 		if (sent.ok) {
 			savedContent = doc;
 			error = '';
 			return { ok: /** @type {const} */ (true) };
 		}
-		if (sent.why === 'conflict') noteConflict(sent.current, null);
+		if (sent.why === 'conflict') noteConflict(sent, null);
 		if (sent.why === 'refused') error = sent.message;
 		return { ok: /** @type {const} */ (false), retry: sent.why === 'unreachable' };
 	}
 
 	/**
-	 * The button: who gets the story. Posts a draft, updates a posted story, or
-	 * takes one back. Resolves to whether it worked.
+	 * A button was pressed: post a draft, update a posted story, change only who
+	 * sees it (`words` false), or take it back. Resolves to whether it worked.
 	 * @param {Audience} to
 	 */
-	async function post(to) {
+	async function post(to, words = true) {
 		if (sending || conflict) return false;
 		const wasDraft = stored.draft;
-		if (wasDraft && to === 'draft') {
-			await autosave.flush(); // nothing to post, just the draft's own content
-			return true;
-		}
+		if (wasDraft && to === 'draft') return autosave.flush(); // nothing to post, just the draft's own content
 		sending = true;
 		error = '';
 		let held = false; // whether the autosave was paused here
+		const notDone = wasDraft ? 'Not posted' : to === 'draft' ? 'Not taken back' : 'Not changed for readers';
 		try {
-			if (wasDraft) {
-				// Everything written goes up as a draft first. What is posted is
-				// exactly that; words typed after the button wait for Update.
-				if (!(await autosave.flush())) {
-					if (!conflict && !error) error = 'Not posted: the server can’t be reached. Your draft is still here. Try again in a moment.';
-					return false;
-				}
-				await autosave.pause();
-				held = true;
+			// Everything written is saved first, and what goes out is exactly that.
+			// Words typed after the button wait for the next one.
+			if (!(await autosave.flush())) {
+				if (!conflict && !error) error = `${notDone}: the server can’t be reached. What you wrote is still here. Try again in a moment.`;
+				return false;
 			}
-			const doc = wasDraft ? savedContent : content;
-			const audience = { draft: to === 'draft', visibility: to === 'draft' ? stored.visibility : to };
-			const sent = await send({ ...JSON.parse(doc), ...audience });
+			await autosave.pause();
+			held = true;
+			const doc = savedContent;
+			const visibility = to === 'draft' ? stored.visibility : to;
+			const sent = await send(to === 'draft' || !words ? { stamp: to } : { ...JSON.parse(doc), draft: false, visibility });
 			if (sent.ok) {
-				savedContent = doc;
-				stored = audience;
+				stored = { draft: to === 'draft', visibility };
+				if (to !== 'draft' && words) readersHave = doc;
 				return true;
 			}
-			if (sent.why === 'conflict') {
-				noteConflict(sent.current, to);
-			} else {
-				error =
-					sent.why === 'refused' ? sent.message
-					: wasDraft ? 'No answer from the server, so this may not be posted yet. Press Post again in a moment.'
-					: 'Not saved: the server can’t be reached. Your changes are still here. Try again in a moment.';
-			}
+			if (sent.why === 'conflict') noteConflict(sent, to, words);
+			else if (sent.why === 'refused') error = sent.message;
+			else error = `No answer from the server, so this may not have gone through. Press ${wasDraft ? 'Post' : 'the button'} again in a moment.`;
 			return false;
 		} finally {
 			sending = false;
-			if (stored.draft && !conflict) {
-				if (!wasDraft) autosave.resume(savedContent); // it has just become a draft
-				else if (held) autosave.resume();
-			}
+			if (held && !conflict) autosave.resume();
 		}
 	}
 
-	/** A stamp was chosen in the sheet. @param {Audience} to */
-	async function stamp(to) {
+	/**
+	 * A stamp was chosen in the sheet. A new stamp on a posted story goes on by
+	 * itself: changes that were waiting go on waiting, unless they were asked `along`.
+	 * @param {Audience} to
+	 */
+	async function stamp(to, along = false) {
 		const was = !stored.draft;
 		if (to === 'draft') {
 			queued = null;
@@ -266,7 +268,12 @@
 			else await autosave.flush();
 			return;
 		}
-		if (was && !changed && !jobs.length && to === stored.visibility) return; // as it was
+		const more = changed || jobs.length > 0;
+		if (was && !more && to === stored.visibility) return; // as it was
+		if (was && more && to !== stored.visibility && !along) {
+			if (await post(to, false)) slip.show(`${to === 'public' ? 'Everyone' : 'Only members'} can see it now. Your changes still wait for Update.`);
+			return;
+		}
 		went = { to, again: was };
 		if (jobs.length) {
 			queued = to;
@@ -291,7 +298,7 @@
 		if (queued) {
 			queued = null;
 			view = 'write';
-			slip.show('Not posted. It’s still a draft.');
+			slip.show(stored.draft ? 'Not posted. It’s still a draft.' : 'Not sent. Your changes are still waiting.');
 			return;
 		}
 		if (await post('draft')) {
@@ -300,10 +307,10 @@
 		} else if (!conflict) view = 'write';
 	}
 
-	/** Back to what readers have. */
+	/** Back to what readers have. Saving that is what clears the waiting version. */
 	function putBack() {
 		const mine = $state.snapshot(contentOf(story));
-		use(JSON.parse(savedContent));
+		use(JSON.parse(readersHave));
 		editor.undoable('Back to what readers see', () => use(mine));
 	}
 	/** @param {any} doc */
@@ -314,21 +321,22 @@
 	/** Try again after the server refused a draft. */
 	function tryAgain() {
 		error = '';
-		if (stored.draft) autosave.resume();
+		autosave.resume();
 	}
 
 	/** The story was saved elsewhere too, and this version should win. */
 	function keepMine() {
 		if (!conflict) return;
-		const { to, ...theirs } = conflict;
+		const { to, along, ...theirs } = conflict;
 		baseUpdatedAt = theirs.updatedAt;
+		readersHave = theirs.readersHave;
 		stored = { draft: theirs.draft, visibility: theirs.visibility };
 		savedContent = ''; // not known; certainly not ours
 		conflict = null;
-		// It was a draft here and has been posted since: ours now waits for the
+		// If it was a draft here and has been posted since, ours now waits for the
 		// Update button like any posted story's changes.
-		if (stored.draft) autosave.resume(savedContent);
-		if (to) stamp(to);
+		autosave.resume(savedContent);
+		if (to) stamp(to, along);
 	}
 
 	/** …or the other version should. */
@@ -363,12 +371,10 @@
 			});
 			if (!go) return;
 		}
-		if (stored.draft ? !(await autosave.flush()) : atRisk) {
+		if (!(await autosave.flush())) {
 			const go = await asker?.ask({
-				title: stored.draft ? 'Leave without saving?' : 'Leave without posting your changes?',
-				body: stored.draft
-					? 'The last changes to this draft haven’t reached the server. If you leave now, they’re lost.'
-					: 'Readers still have the old version, and your changes aren’t kept anywhere else yet. If you leave now, they’re lost.',
+				title: 'Leave without saving?',
+				body: 'The last thing you wrote hasn’t reached the server. If you leave now, it’s lost.',
 				yes: 'Leave without saving',
 				no: 'Stay',
 				danger: true
@@ -388,13 +394,13 @@
 	// going up are lost to the story if it goes before they're in it.
 	function handleBeforeUnload(/** @type {BeforeUnloadEvent} */ e) {
 		if (leaving || (!atRisk && !jobs.length)) return;
-		if (stored.draft) autosave.flush();
+		autosave.flush();
 		e.preventDefault();
 	}
 
 	// Switching tabs or putting the laptop to sleep: don't sit on unsaved words.
 	function handleVisibility() {
-		if (document.visibilityState === 'hidden' && stored.draft) autosave.flush();
+		if (document.visibilityState === 'hidden') autosave.flush();
 	}
 
 	/** @type {HTMLFormElement | undefined} */
@@ -417,7 +423,7 @@
 
 	/** @param {'write' | 'arrange' | 'read'} to */
 	function show(to) {
-		if (to === 'read' && stored.draft) autosave.flush();
+		if (to === 'read') autosave.flush();
 		view = to;
 		scrollTo(0, 0);
 	}
@@ -426,9 +432,7 @@
 		const command = e.metaKey || e.ctrlKey;
 		if (command && e.key === 's') {
 			e.preventDefault();
-			// This never posts: only the button does. On a posted story it opens the sheet.
-			if (stored.draft) autosave.flush();
-			else if (changed && !editor.sheet) editor.open('post');
+			autosave.flush(); // never posts: only the button does
 		} else if (command && e.key === 'Enter' && view === 'write' && !editor.sheet && !empty) {
 			e.preventDefault();
 			editor.open('post');
@@ -523,7 +527,7 @@
 	</header>
 	{#if jobs.length}<div class="air going" role="progressbar" aria-label="Files going up" aria-valuenow={Math.round(part * 100)} aria-valuemin="0" aria-valuemax="100" style:width="{Math.max(2, part * 100)}%"></div>{/if}
 	<!-- Said out loud only when something is wrong, not at every save. -->
-	<p class="d-hidden" role="status">{line.bad && !changed ? line.text : ''}</p>
+	<p class="d-hidden" role="status">{line.bad ? line.text : ''}</p>
 
 	{#if conflict}
 		<div class="trouble" role="alert">
@@ -541,7 +545,7 @@
 	{:else if error}
 		<div class="trouble" role="alert">
 			<p>{error}</p>
-			{#if stored.draft && phase === 'paused'}<div class="d-acts"><button type="button" class="d-btn" onclick={tryAgain}>Try again</button></div>{/if}
+			{#if phase === 'paused'}<div class="d-acts"><button type="button" class="d-btn" onclick={tryAgain}>Try again</button></div>{/if}
 		</div>
 	{/if}
 
@@ -557,7 +561,7 @@
 		>
 			<article class="page" aria-label="The story">
 				{#if changed}
-					<div class="d-nudge loud col"><p>You’ve changed this since you posted it. Readers still see the old one.</p><button type="button" class="d-link" onclick={putBack}>Put it back</button></div>
+					<div class="d-nudge loud col"><p>Readers still have the one you posted. This one waits until you press Update.</p><button type="button" class="d-link" onclick={putBack}>Put it back</button></div>
 				{/if}
 				<div class="col title">
 					<h1 class="d-hidden">{story.title?.trim() || 'A story with no title'}</h1>
