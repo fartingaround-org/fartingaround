@@ -22,7 +22,7 @@ data class LocalStory(
 	val localId: String,
 	/** Set once the server has the story (after the first successful sync, or when pulled). */
 	val slug: String? = null,
-	/** The server `updatedAt` this document is based on — sent as If-Match. */
+	/** The site's version this document is based on (`updatedAt` of its newest, waiting or not) — sent as If-Match. */
 	val baseUpdatedAt: String? = null,
 	val doc: JsonObject,
 	val pending: List<PendingMedia> = emptyList(),
@@ -32,10 +32,22 @@ data class LocalStory(
 	val syncError: String? = null,
 	/** The server's copy, when our last PUT was refused with 409. Resolved by SyncEngine.resolveConflict. */
 	val conflict: JsonObject? = null,
+	/** With [conflict]: what readers have, when the site's newest version waits for Update too. */
+	val conflictPosted: JsonObject? = null,
+	/** What readers have, while [doc] is something newer that waits for Update. Null when they have [doc], and for a draft. */
+	val posted: JsonObject? = null,
+	/** A stamp chosen here that the site doesn't have yet (see [Stamp]): the story is waiting to go out, or to come back. */
+	val postTo: String? = null,
+	/** [postTo] goes on by itself: changes that wait for Update go on waiting. */
+	val stampOnly: Boolean = false,
+	/** We asked the site to make this story and never heard back: it may be there already. */
+	val askedToCreate: Boolean = false,
 	val createdAt: String,
 	val updatedAt: String
 ) {
-	val isDirty: Boolean get() = docSync != SyncState.SYNCED || pending.isNotEmpty()
+	val isDirty: Boolean get() = docSync != SyncState.SYNCED || pending.isNotEmpty() || postTo != null
+	/** Posted, and readers don't have what is here. */
+	val changed: Boolean get() = !isDraft && if (posted != null) doc != posted else docSync != SyncState.SYNCED || pending.isNotEmpty()
 	val title: String get() = doc.str("title") ?: ""
 	val isDraft: Boolean get() = doc.bool("draft") ?: true
 	/** Members only. Absent means the site decides (its default for a new story, or what it already stored). */

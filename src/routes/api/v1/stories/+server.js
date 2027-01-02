@@ -2,6 +2,7 @@
  * Stories, for authoring clients.
  *
  *   GET  /api/v1/stories[?draft=1|0]   → { stories: [summary…] }  newest first
+ *        a posted story with changes waiting for Update also has `waitingAt`
  *   POST /api/v1/stories               → 201 { story }
  *        body: a Story without `slug` (one is made from the title, or from the date when there is no title, and
  *        de-duplicated), or with a `slug` the server must honour (409 if
@@ -10,7 +11,7 @@
  * Auth: admin cookie or bearer token. Both endpoints include drafts — this is
  * the author's view; visitors use /api/stories and the feeds.
  */
-import { listStories, getStory, putStory, summarizeStory, toSlug, uniqueSlug } from '#lib/server/stories.js';
+import { listStories, listWaiting, getStory, putStory, summarizeStory, toSlug, uniqueSlug } from '#lib/server/stories.js';
 import { normalizeStory } from '#lib/server/story-validate.js';
 import { fail, isAuthor, preflight, readJson, reply } from '#lib/server/api-v1.js';
 
@@ -20,13 +21,18 @@ export const OPTIONS = async ({ request }) => preflight(request);
 /** @type {import('./$types').RequestHandler} */
 export const GET = async ({ request, locals, url }) => {
 	if (!isAuthor(request, locals)) return fail(request, 401, 'unauthorized');
-	let stories = await listStories();
+	let [stories, waiting] = await Promise.all([listStories(), listWaiting()]);
 	const draft = url.searchParams.get('draft');
 	if (draft === '1') stories = stories.filter((s) => s.draft);
 	else if (draft === '0') stories = stories.filter((s) => !s.draft);
 	// Drafts are being worked on; most recently edited first is the useful order.
 	if (draft === '1') stories.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-	return reply(request, { stories: stories.map(summarizeStory) });
+	return reply(request, {
+		stories: stories.map((s) => {
+			const waitingAt = waiting.get(s.slug);
+			return waitingAt ? { ...summarizeStory(s), waitingAt } : summarizeStory(s);
+		})
+	});
 };
 
 /** @type {import('./$types').RequestHandler} */

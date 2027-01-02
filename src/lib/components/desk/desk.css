@@ -1,0 +1,122 @@
+/* The author's side of the site. Blue is the desk you work at, paper is the
+   story, and the stamp on it is who gets to see it. Every page under /admin
+   shares this; a page's own layout stays in the page.
+
+   `d-` keeps these names apart from the readers' side. */
+
+.desk-shell {
+	--desk: #2a3a52; --desk-2: #22304a; --desk-line: #50617c;
+	--cream: #f5efe1; --cream-2: #c9d3e2; --sky: #9fb4d6; --night: #1b1a16;
+	--rule: #a39e8e; --focus: #d9b96a; --on-wax: #fff8ea; --wax-hot: #8f241d;
+	/* A shade darker than the readers' pencil: more is written in it here, and smaller. */
+	--color-pencil: #5f5b50;
+	background: var(--desk); color: var(--color-ink);
+	font-size: 17px; line-height: 1.5;
+}
+/* The same two places app.css switches to ink; keep both the same. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='paper']) .desk-shell {
+		--desk: #141b27; --desk-2: #1c2534; --desk-line: #3a475c;
+		--rule: #5d574b; --on-wax: #1b1a16; --wax-hot: #f07f74;
+		--color-paper: #211e19; --color-paper-deep: #2d2922; --color-pencil: #b0aa99;
+	}
+}
+:root[data-theme='ink'] .desk-shell {
+	--desk: #141b27; --desk-2: #1c2534; --desk-line: #3a475c;
+	--rule: #5d574b; --on-wax: #1b1a16; --wax-hot: #f07f74;
+	--color-paper: #211e19; --color-paper-deep: #2d2922; --color-pencil: #b0aa99;
+}
+/* A story being read back has the readers' own paper and pencil. */
+.desk-shell .as-read { --color-pencil: #6e6a5e; background: var(--color-paper); color: var(--color-ink); font-size: 1rem; line-height: 1.55; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='paper']) .desk-shell .as-read { --color-paper: #171512; --color-paper-deep: #24211c; --color-pencil: #b0aa99; } }
+:root[data-theme='ink'] .desk-shell .as-read { --color-paper: #171512; --color-paper-deep: #24211c; --color-pencil: #b0aa99; }
+
+/* Pulled past its end, the page shows more desk, not paper. */
+html:has(.desk-shell) { background: #2a3a52; }
+:root[data-theme='ink']:has(.desk-shell) { background: #141b27; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='paper']):has(.desk-shell) { background: #141b27; } }
+
+.desk-shell :where(button, a, input, textarea, select, summary, [tabindex]):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.desk-shell :where(h1, h2, h3, p, ul, ol, fieldset) { margin: 0; padding: 0; border: 0; }
+.desk-shell :is(textarea, input)::placeholder { color: var(--color-pencil); opacity: 1; }
+
+/* ── Buttons ── */
+.desk-shell .d-btn {
+	display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 17px;
+	border: 1.5px solid var(--rule); border-radius: 7px; background: transparent; color: var(--color-ink);
+	font-weight: 600; font-size: 17px; line-height: 1.2; white-space: nowrap; text-decoration: none; cursor: pointer;
+	transition: background 0.15s, border-color 0.15s;
+}
+.desk-shell .d-btn:hover { border-color: var(--color-ink); }
+.desk-shell .d-btn.go { background: var(--color-wax); border-color: var(--color-wax); color: var(--on-wax); }
+.desk-shell .d-btn.go:hover { background: var(--wax-hot); border-color: var(--wax-hot); }
+.desk-shell .d-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.desk-shell .d-btn.wide { width: 100%; }
+.desk-shell .d-link {
+	display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer;
+	font-weight: 600; font-size: 17px; color: var(--color-wax); text-align: left;
+	text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: currentColor; text-underline-offset: 4px;
+}
+.desk-shell .d-link:hover { color: var(--wax-hot); text-decoration-thickness: 2px; }
+.desk-shell .d-icon { width: 44px; height: 44px; flex: none; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--color-ink-soft); cursor: pointer; }
+.desk-shell .d-icon:hover { background: var(--color-paper-deep); color: var(--color-ink); }
+.desk-shell .d-icon:disabled { opacity: 0.3; cursor: not-allowed; }
+.desk-shell .d-acts { display: flex; flex-wrap: wrap; gap: 0 18px; align-items: center; }
+
+/* ── Words ── */
+.desk-shell .d-fact { font: 400 14px/1.45 var(--font-mono); color: var(--color-pencil); letter-spacing: 0; }
+.desk-shell .d-small { font-size: 15px; line-height: 1.45; color: var(--color-pencil); }
+.desk-shell .d-hand { font: 600 23px/1.15 var(--font-hand); color: var(--color-wax); }
+.desk-shell .bad { color: var(--color-wax); font-weight: 600; }
+.desk-shell .d-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Fields ── */
+.desk-shell .d-field { display: block; padding: 9px 0; }
+.desk-shell .d-field > span { display: block; font-weight: 600; font-size: 16px; padding-bottom: 3px; }
+.desk-shell .d-field :is(input:not([type='file'], [type='radio'], [type='range']), textarea, select) {
+	display: block; width: 100%; min-width: 0; min-height: 46px; padding: 9px 12px; font-size: 17px; line-height: 1.45;
+	color: var(--color-ink); background: var(--color-paper-deep); border: 1.5px solid var(--rule); border-radius: 7px;
+}
+.desk-shell .d-field :is(input, textarea, select):focus { border-color: var(--color-wax); outline: 2px solid var(--color-wax); outline-offset: 0; }
+.desk-shell .d-field small { display: block; padding-top: 4px; font-size: 15px; line-height: 1.45; color: var(--color-pencil); }
+.desk-shell .d-nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin-top: 8px; padding: 9px 15px; background: var(--color-paper-deep); border-radius: 6px; }
+.desk-shell .d-nudge p { flex: 1 1 230px; font-size: 16px; line-height: 1.4; }
+.desk-shell .d-nudge.loud { background: #d9b96a; color: #1b1a16; }
+.desk-shell .d-nudge.loud .d-link { color: #1b1a16; }
+
+/* Choosing a stamp is choosing who sees it. */
+.desk-shell .d-stamps { display: grid; gap: 10px; padding: 6px 0 4px; }
+.desk-shell .d-pick { position: relative; display: block; cursor: pointer; }
+.desk-shell .d-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 2; }
+.desk-shell .d-pick > span { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; border: 2px solid var(--rule); border-radius: 10px; padding: 11px 14px; }
+.desk-shell .d-pick b { display: block; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.desk-shell .d-pick small { display: block; font-size: 16px; line-height: 1.4; color: var(--color-ink-soft); }
+.desk-shell .d-pick:hover > span { border-color: var(--color-ink); }
+.desk-shell .d-pick input:checked + span { border-color: var(--color-wax); background: var(--color-paper-deep); }
+.desk-shell .d-pick input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* The edge of an airmail envelope, for anything on its way. */
+.desk-shell .air { background: repeating-linear-gradient(115deg, #b3322a 0 14px, #f5efe1 14px 22px, #9fb4d6 22px 36px, #f5efe1 36px 44px); transition: width 0.3s linear; }
+
+/* ── A page of its own on the desk: comments, people, settings ── */
+.desk-shell .d-room { padding-bottom: 70px; }
+.desk-shell .d-room h1, .desk-shell .d-title {
+	color: var(--cream); font-family: var(--font-display); font-weight: 500; font-style: italic;
+	font-size: clamp(36px, 5vw, 52px); line-height: 1; letter-spacing: -0.02em; padding: 18px 0 14px;
+}
+.desk-shell .d-board { background: var(--color-paper); border-radius: 5px; padding: 6px 22px; box-shadow: 0 26px 50px -28px rgba(0, 0, 0, 0.8); list-style: none; }
+.desk-shell .d-row { padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.desk-shell .d-row:last-child { border: 0; }
+.desk-shell .d-none { color: var(--cream-2); max-width: 34em; padding-top: 6px; }
+.desk-shell .d-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.desk-shell .d-chip {
+	display: inline-flex; align-items: center; min-height: 44px; padding: 0 15px; border: 1.5px solid var(--desk-line); border-radius: 22px;
+	background: none; color: var(--cream); font-size: 17px; text-decoration: none; cursor: pointer;
+}
+.desk-shell .d-chip:hover { border-color: var(--cream); }
+.desk-shell .d-chip:is([aria-pressed='true'], [aria-current='true']) { background: var(--cream); color: var(--night); border-color: var(--cream); font-weight: 600; }
+
+@media (max-width: 699px) { .desk-shell .d-board { padding: 2px 16px; } }
+@media (prefers-reduced-motion: reduce) { .desk-shell *, .desk-shell *::before, .desk-shell *::after { transition: none !important; } }
+/* The writing page has a bar along the top and tools along the bottom: whatever is brought into view stays clear of both. */
+html:has(.desk-shell.writing) { scroll-padding: 76px 0 110px; }

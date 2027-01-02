@@ -106,6 +106,13 @@ export async function updateContact(db, id, input) {
 	if (r.changes !== 1) throw new ReaderError('not_found');
 }
 
+/** Model event: setRole, on its own. @param {Db} db @param {string} id @param {unknown} role */
+export async function setRole(db, id, role) {
+	if (!ROLES.includes(/** @type {Role} */ (role))) throw new ReaderError('invalid', 'Role must be member or commenter.');
+	const r = await db.run('UPDATE contacts SET role = ?, updated_at = ? WHERE id = ?', [role, nowIso(), id]);
+	if (r.changes !== 1) throw new ReaderError('not_found');
+}
+
 /** @param {Db} db @returns {Promise<Contact[]>} */
 export async function listContacts(db) {
 	const now = nowIso();
@@ -133,6 +140,12 @@ export async function listContacts(db) {
 		sessions: Number(r.sessions),
 		linkExpiresAt: r.link_expires_at ? String(r.link_expires_at) : null
 	}));
+}
+
+/** How many people can read members' stories. @param {Db} db */
+export async function countMembers(db) {
+	const r = await db.get("SELECT COUNT(*) AS n FROM contacts WHERE role = 'member' AND status <> 'banned'");
+	return Number(r?.n ?? 0);
 }
 
 // ── Links ───────────────────────────────────────────────────────────────────

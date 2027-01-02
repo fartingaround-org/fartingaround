@@ -1,95 +1,91 @@
 <script>
 	import { page } from '$app/state';
+	import Icon from '#lib/components/desk/Icon.svelte';
+	import Stamp from '#lib/components/desk/Stamp.svelte';
+	import '#lib/components/desk/desk.css';
 	import './admin.css';
 
-	let { children } = $props();
+	let { children, data } = $props();
 
-	const sections = [
-		{ href: '/admin', label: 'Stories' },
-		{ href: '/admin/readers', label: 'Readers' },
-		{ href: '/admin/comments', label: 'Comments' },
-		{ href: '/admin/settings', label: 'Settings' }
-	];
-
-	// Everything that is not one of the other sections (a story's editor, the
-	// old phone drafts) belongs to Stories.
+	const sections = /** @type {const} */ ([
+		{ href: '/admin', label: 'Desk', icon: 'desk' },
+		{ href: '/admin/comments', label: 'Comments', icon: 'talk' },
+		{ href: '/admin/readers', label: 'People', icon: 'people' },
+		{ href: '/admin/settings', label: 'Your site', icon: 'site' }
+	]);
+	// Everything that is not one of the other sections (the old phone drafts) belongs to the desk.
 	let current = $derived(
 		sections.slice(1).find((s) => page.url.pathname === s.href || page.url.pathname.startsWith(s.href + '/'))?.href ?? '/admin'
 	);
+	// Writing takes the whole desk: that page has its own bar.
+	let writing = $derived(page.route.id === '/admin/[slug]' && !page.error);
+	const fresh = $derived(current === '/admin/comments' ? 0 : data.newComments);
 </script>
 
-<div class="admin-shell">
-	<div class="ribbon">
-		<span class="eyebrow">Admin</span>
-		<nav class="nav" aria-label="Admin sections">
-			{#each sections as s}
-				<a href={s.href} aria-current={current === s.href ? 'page' : undefined}>{s.label}</a>
-			{/each}
-		</nav>
-		<form method="POST" action="/admin/logout" class="logout">
-			<button type="submit">Log out</button>
-		</form>
-	</div>
-	{@render children?.()}
+{#snippet tabs(/** @type {boolean} */ foot)}
+	<nav class="tabs" class:foot aria-label={foot ? 'Main, bottom' : 'Main'}>
+		{#each sections as s}
+			<a href={s.href} aria-current={current === s.href ? 'page' : undefined}>
+				<Icon n={s.icon} />{s.label}
+				{#if s.icon === 'talk' && fresh > 0}<span class="n" aria-label={`${fresh} new`}>{fresh > 99 ? '99+' : fresh}</span>{/if}
+			</a>
+		{/each}
+	</nav>
+{/snippet}
+
+<div class="desk-shell" class:writing>
+	{#if writing}
+		{@render children?.()}
+	{:else}
+		<header class="head">
+			<div class="wrap">
+				<a class="brand" href="/admin"><Stamp kind="public" w={38} quiet /><span>{page.data.site.name}</span></a>
+				{@render tabs(false)}
+			</div>
+		</header>
+		<main class="wrap">{@render children?.()}</main>
+		<footer class="wrap low">
+			<a href="/">See your site</a>
+			<form method="POST" action="/admin/logout"><button type="submit">Log out</button></form>
+		</footer>
+		{@render tabs(true)}
+	{/if}
 </div>
 
 <style>
-	.admin-shell { max-width: 80rem; margin: 0 auto; padding: 0 1.5rem 4rem; }
-	.ribbon {
-		display: grid;
-		grid-template-columns: auto 1fr auto;
-		grid-template-areas: 'label nav logout';
-		align-items: center;
-		gap: 0.4rem 1.2rem;
-		padding: 0.35rem 0.9rem;
-		background: var(--color-wax);
-		color: var(--color-paper);
-		font-family: var(--font-mono);
-		font-size: 0.72rem;
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		border-radius: 0 0 4px 4px;
-		margin-bottom: 1.5rem;
+	.desk-shell { min-height: 100dvh; display: flex; flex-direction: column; }
+	.wrap { width: 100%; max-width: 1160px; margin: 0 auto; padding: 0 18px; }
+	main.wrap { flex: 1; }
+	.head { color: var(--cream); }
+	.head .wrap { display: flex; align-items: center; gap: 12px; min-height: 64px; }
+	.brand {
+		flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; min-height: 48px; color: inherit; text-decoration: none;
+		font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: 22px; letter-spacing: -0.01em;
 	}
-	.ribbon .eyebrow { grid-area: label; color: inherit; opacity: 0.8; }
-	.nav { grid-area: nav; display: flex; gap: 0.2rem; }
-	.nav a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 2.2rem;
-		padding: 0 0.7rem;
-		border-radius: 3px;
-		color: inherit;
-		text-decoration: none;
-		opacity: 0.85;
+	.brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.tabs { display: flex; }
+	.tabs a {
+		position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 48px; padding: 0 13px;
+		color: var(--cream-2); text-decoration: none; white-space: nowrap;
 	}
-	.nav a:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
-	.nav a[aria-current='page'] { opacity: 1; background: var(--color-paper); color: var(--color-wax); font-weight: 600; }
-	.logout { grid-area: logout; }
-	.logout button {
-		background: transparent;
-		border: 1px solid rgba(255, 255, 255, 0.5);
-		color: inherit;
-		padding: 0.25rem 0.6rem;
-		border-radius: 2px;
-		font-family: inherit;
-		font-size: 0.7rem;
-		letter-spacing: inherit;
-		text-transform: inherit;
-		cursor: pointer;
-	}
-	.logout button:hover { background: rgba(255, 255, 255, 0.15); }
+	.tabs a:hover { color: var(--cream); }
+	.tabs a[aria-current='page'] { color: var(--cream); font-weight: 600; }
+	.tabs a[aria-current='page']::after { content: ''; position: absolute; left: 13px; right: 13px; bottom: 8px; height: 3px; background: #d9b96a; border-radius: 2px; }
+	.tabs:not(.foot) a :global(svg) { display: none; }
+	.n { min-width: 20px; padding: 0 5px; text-align: center; background: #d9b96a; color: #1b1a16; font: 600 13px/20px var(--font-mono); border-radius: 10px; }
+	.tabs.foot { display: none; }
+	.low { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; padding-block: 26px; color: var(--cream-2); font-size: 16px; }
+	.low :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--desk-line); text-underline-offset: 4px; }
+	.low :is(a, button):hover { color: var(--cream); text-decoration-color: #d9b96a; }
 
-	/* Phone: the sections get their own full-width row of thumb-sized targets. */
-	@media (max-width: 640px) {
-		.admin-shell { padding: 0 0.9rem 4rem; }
-		.ribbon {
-			grid-template-columns: 1fr auto;
-			grid-template-areas: 'label logout' 'nav nav';
-			padding: 0.5rem 0.6rem 0.4rem;
+	@media (max-width: 699px) {
+		.tabs:not(.foot) { display: none; }
+		.tabs.foot {
+			display: flex; position: sticky; bottom: 0; z-index: 10; padding: 0 6px env(safe-area-inset-bottom);
+			background: var(--desk-2); border-top: 1px solid var(--desk-line);
 		}
-		.nav { justify-content: space-between; gap: 0; }
-		.nav a { min-height: 2.75rem; padding: 0 0.5rem; letter-spacing: 0.08em; }
-		.logout button { min-height: 2.2rem; }
+		.tabs.foot a { flex: 1; flex-direction: column; gap: 2px; min-height: 60px; padding: 0 2px; font-size: 14px; }
+		.tabs.foot a[aria-current='page']::after { top: 0; bottom: auto; left: 26%; right: 26%; }
+		.tabs.foot .n { position: absolute; top: 5px; left: calc(50% + 7px); }
 	}
 </style>

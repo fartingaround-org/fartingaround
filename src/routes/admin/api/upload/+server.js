@@ -20,7 +20,7 @@ export const POST = async ({ request, locals }) => {
 
 	try {
 		const result = await uploadImage(file, { filename: file.name });
-		return json({ imageId: result.id, filename: result.filename });
+		return json({ imageId: result.id, filename: result.filename, w: result.width, h: result.height });
 	} catch (err) {
 		console.error('[upload] failed:', err);
 		throw error(500, err instanceof Error ? err.message : 'Upload failed');

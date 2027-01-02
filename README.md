@@ -106,9 +106,9 @@ container does.
 3. Editor opens. Add blocks in any order: text, photos, diptychs, etc. Drag
    files onto a photo slot to upload — it's stored on the server and the
    image ID is stored in the story.
-4. A draft saves itself as you write. When it's ready, choose **Private** or
-   **Public** and post it. Changes to a story that's already posted wait for
-   the Save button (⌘S works).
+4. It saves itself as you write. When it's ready, press **Post** and choose who
+   gets it: everyone, or members. Changes to a story that's already posted are
+   saved too, and readers see them when you press **Update**.
 5. The story is live at `/stories/<slug>`.
 
 ## Project layout
@@ -138,8 +138,10 @@ src/
       blocks/
         BlockText / BlockPhoto / BlockDiptych / BlockPull /
         BlockAside / BlockDivider
+      desk/           the author's side: stamps, sheets, icons, desk.css
+      write/          the writing page: blocks, photos, voice, film, arrange, post
       admin/
-        CoverPicker / PhotoSlot / BlockEditor
+        LocationPicker / Ask
   routes/
     +layout.svelte    header, footer, postmark
     +page.svelte      home (recent stories)
@@ -149,9 +151,9 @@ src/
     about/
     login/
     admin/
-      +layout.svelte  red ribbon shell, auth gate
-      +page.svelte    list of stories + new-story form
-      [slug]/+page.svelte   editor
+      +layout.svelte  the desk's header and tabs, auth gate
+      +page.svelte    the desk: start a story, drafts, what's out
+      [slug]/+page.svelte   the writing page
       api/upload/+server.js  POST → image store
       logout/+server.js
 db/migrations/        schema, applied at startup

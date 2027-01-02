@@ -220,3 +220,83 @@ export async function recentComments(db, limit = 100, ownerName = 'Author') {
 		createdAt: String(r.created_at)
 	}));
 }
+
+/**
+ * What people said, for the owner to read and answer: one entry per
+ * conversation, the one somebody last said something in first. What its
+ * author has taken back is left out, unless there are replies hanging from it.
+ *
+ * @typedef {{
+ *   id: string, name: string, byOwner: boolean, body: string, createdAt: string,
+ *   hidden: boolean, deleted: boolean
+ * }} Said
+ * @param {Db} db @param {number} limit how many conversations
+ * @returns {Promise<{ more: boolean, talks: Array<Said & { storySlug: string, photoId: string | null, replies: Said[] }> }>}
+ */
+export async function conversations(db, limit) {
+	const n = Math.max(1, Math.min(500, Math.floor(limit)));
+	const tops = await db.all(
+		`SELECT COALESCE(parent_id, id) AS top, MAX(created_at) AS latest FROM comments WHERE status <> 'deleted'
+		 GROUP BY COALESCE(parent_id, id) ORDER BY MAX(created_at) DESC LIMIT ${n + 1}`
+	);
+	const ids = tops.slice(0, n).map((r) => String(r.top));
+	if (!ids.length) return { more: false, talks: [] };
+	const some = ids.map(() => '?').join(', ');
+	const rows = await db.all(
+		`SELECT m.id, m.story_slug, m.by_owner, m.parent_id, m.body, m.status, m.created_at, m.photo_id, c.display_name
+		 FROM comments m LEFT JOIN contacts c ON c.id = m.contact_id
+		 WHERE m.id IN (${some}) OR (m.parent_id IN (${some}) AND m.status <> 'deleted') ORDER BY m.created_at, m.id`,
+		[...ids, ...ids]
+	);
+	/** @param {import('./db.js').Row} r @returns {Said} */
+	const said = (r) => ({
+		id: String(r.id),
+		name: Number(r.by_owner) === 1 ? '' : r.display_name ? String(r.display_name) : 'Someone no longer here',
+		byOwner: Number(r.by_owner) === 1,
+		body: r.status === 'deleted' ? '' : String(r.body),
+		createdAt: String(r.created_at),
+		hidden: r.status === 'hidden',
+		deleted: r.status === 'deleted'
+	});
+	const byId = new Map(
+		rows.filter((r) => !r.parent_id).map((r) => [
+			String(r.id),
+			{ ...said(r), storySlug: String(r.story_slug), photoId: r.photo_id ? String(r.photo_id) : null, replies: /** @type {Said[]} */ ([]) }
+		])
+	);
+	for (const r of rows) if (r.parent_id) byId.get(String(r.parent_id))?.replies.push(said(r));
+	return { more: tops.length > n, talks: ids.flatMap((id) => byId.get(id) ?? []) };
+}
+
+/** How many comments each story has, hidden ones left out. @param {Db} db @returns {Promise<Map<string, number>>} */
+export async function commentCounts(db) {
+	const rows = await db.all("SELECT story_slug, COUNT(*) AS n FROM comments WHERE status = 'visible' GROUP BY story_slug");
+	return new Map(rows.map((r) => [String(r.story_slug), Number(r.n)]));
+}
+
+/** When the owner last looked at the list: the time of the newest comment it showed then. @param {Db} db */
+export async function commentsSeen(db) {
+	const seen = await db.get('SELECT value FROM site_settings WHERE key = ?', [SEEN]);
+	return seen ? String(seen.value) : '';
+}
+
+/**
+ * How many readers' comments have arrived since the owner last looked at the
+ * list. Their own don't count, nor do ones taken back or hidden since.
+ * @param {Db} db
+ */
+export async function newComments(db) {
+	const r = await db.get("SELECT COUNT(*) AS n FROM comments WHERE by_owner = 0 AND status = 'visible' AND created_at > ?", [await commentsSeen(db)]);
+	return Number(r?.n ?? 0);
+}
+
+/** The owner has the list in front of them. @param {Db} db @param {string} [latest] the newest comment it shows */
+export async function markCommentsSeen(db, latest) {
+	if (!latest) return;
+	await db.run(
+		`INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE site_settings.value < excluded.value`,
+		[SEEN, latest, nowIso()]
+	);
+}
+const SEEN = 'comments.seen_until';

@@ -35,15 +35,18 @@ through unchanged.
 ```
 GET    /api/v1/stories[?draft=1|0]      { stories: [summary…] }
 POST   /api/v1/stories                  201 { story }
-GET    /api/v1/stories/:slug            { story }           ETag: "<updatedAt>"
-PUT    /api/v1/stories/:slug            200|201 { story }   ETag: "<updatedAt>"
+GET    /api/v1/stories/:slug            { story, waiting }  ETag: "<story.updatedAt>"
+PUT    /api/v1/stories/:slug            200|201 { story, waiting: null }
 DELETE /api/v1/stories/:slug            204
+PUT    /api/v1/stories/:slug/waiting    { story, waiting }   keep changes for Update
+PUT    /api/v1/stories/:slug/stamp      { story, waiting }   who sees it, nothing else
 ```
 
 - **List** returns summaries (`slug, title, date, location, summary,
   coverImageId, tags, draft, visibility, createdAt, updatedAt, blockCount`). `draft=1`
   sorts by `updatedAt` desc (what you were just working on); otherwise by
   story date desc.
+  A posted story with changes waiting for Update also has `waitingAt`.
 - **`visibility`** is `"public"` or `"private"` (members only; see
   `src/lib/story-access.js`). Absent on a stored story means public. Leave it
   out of a write and the server keeps the stored value, or applies the
@@ -53,18 +56,42 @@ DELETE /api/v1/stories/:slug            204
   title and de-duplicated (`iceland-2026`, `iceland-2026-2`, …); send a `slug`
   and it's honoured or refused with 409 `slug_taken`. `draft` defaults to
   `true`.
-- **PUT** creates or replaces. It is **conditional**: send the `updatedAt`
-  your copy was based on, as `If-Match: "<updatedAt>"` or `baseUpdatedAt` in
+- **PUT** creates or replaces. For a posted story it is Update: readers get
+  what it carries, and nothing is left waiting. It is **conditional**: send
+  the version your copy was based on (`waiting.updatedAt` if the story had
+  something waiting, else `story.updatedAt`), as `If-Match: "<updatedAt>"` or `baseUpdatedAt` in
   the body.
   - Matches → saved, 200, new `updatedAt` in the body and ETag.
-  - Doesn't match → **409 `conflict`** with `current` (the server's story).
+  - Doesn't match → **409 `conflict`** with `current` (the server's newest
+    version) and `posted` (what readers have, if `current` is waiting; else
+    null).
     Nothing was written. Offer keep-mine (PUT again with `If-Match` set to
     `current.updatedAt`) or take-theirs (replace your local copy with
     `current`).
   - Existing story and no base at all → 409 `no_base`, unless `?force=1`.
   - Slug not taken → created, 201; no base needed.
 - **DELETE** removes the story **and every file it referenced** (images,
-  clips, full-res originals). There is no undo.
+  clips, full-res originals), changes that were waiting included. There is no
+  undo.
+
+### Changes that wait for Update
+
+A posted story can have a newer version beside it. `story` is what readers
+get; `waiting` is a whole story with the newest words, or null. There is one,
+shared by every device, and nothing a visitor can fetch contains it; files
+only it uses stay private. The rules are modelled in
+`docs/models/waiting-changes.als`.
+
+- **PUT …/waiting** takes a story like PUT does and keeps it there. `draft`,
+  `visibility` and `slug` in it are ignored. Sending what readers already have
+  clears it. A draft has nothing waiting: 409 `conflict`.
+- **PUT …/stamp** `{ "stamp": "public" | "private" | "draft" }` changes who
+  sees a posted story and leaves the waiting words waiting. `"draft"` takes
+  the story back, with the newest words.
+
+Both need a base, like PUT, and answer 409 the same way; `force` doesn't apply.
+A client that knows none of this still works: if something is waiting that it
+hasn't seen, its PUT is refused with the newest version as `current`.
 
 ## Media
 

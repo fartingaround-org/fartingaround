@@ -8,7 +8,7 @@
  * its r2Key, honouring HTTP Range so browsers can seek.
  */
 
-import { getStory } from '#lib/server/stories.js';
+import { getStoryAndWaiting } from '#lib/server/stories.js';
 import { serveObject } from '#lib/server/serve.js';
 import { isCaptureRequest } from '#lib/server/auth-token.js';
 import { canReadStory, isPrivate } from '#lib/story-access.js';
@@ -58,13 +58,14 @@ function notFound(/** @type {string} */ msg, /** @type {object} */ detail) {
 
 /** @type {import('./$types').RequestHandler} */
 export async function GET({ params, request, locals, url }) {
-
-	const story = await getStory(params.slug);
-	if (!story) return notFound('story_not_found', { slug: params.slug });
+	const both = await getStoryAndWaiting(params.slug);
+	const story = both?.story;
+	if (!both || !story) return notFound('story_not_found', { slug: params.slug });
 	// Drafts are for the admin, or the phone with its bearer token (it plays and
 	// transcribes its own clips). To anyone else a draft gets the same answer as a
 	// story that does not exist, so a guessed address cannot confirm there is one.
-	if (story.draft && !locals.isAdmin && !isCaptureRequest(request)) {
+	const author = locals.isAdmin || isCaptureRequest(request);
+	if (story.draft && !author) {
 		return notFound('story_not_found', { slug: params.slug });
 	}
 	// Private stories: invited members only. Same answer as a missing story.
@@ -72,9 +73,10 @@ export async function GET({ params, request, locals, url }) {
 		return notFound('story_not_found', { slug: params.slug });
 	}
 
-	const block = (story.blocks || []).find(
-		(b) => b.id === params.blockId && b.type === 'video'
-	);
+	const film = (/** @type {import('#lib/types.js').Story} */ s) => (s.blocks || []).find((b) => b.id === params.blockId && b.type === 'video');
+	// A film in changes that wait for Update is the author's alone.
+	const unposted = author && both.waiting && !film(story) ? film(both.waiting) : undefined;
+	const block = film(story) ?? unposted;
 	if (!block || block.type !== 'video') {
 		return notFound('block_not_found', {
 			slug: params.slug,
@@ -86,8 +88,8 @@ export async function GET({ params, request, locals, url }) {
 	// Streams from the object store with Range support (seeking in long clips).
 	const res = await serveObject(request, block.r2Key, {
 		mime: block.mimeType || 'video/mp4',
-		// A private story's media must never sit in a shared cache.
-		cacheControl: isPrivate(story) || story.draft ? PRIVATE_CACHE : 'public, max-age=86400'
+		// A private story's media, or what isn't posted, must never sit in a shared cache.
+		cacheControl: isPrivate(story) || story.draft || unposted ? PRIVATE_CACHE : 'public, max-age=86400'
 	});
 	if (res.status === 404) {
 		return notFound('object_not_found', { slug: params.slug, blockId: params.blockId, r2Key: block.r2Key });

@@ -12,6 +12,7 @@ import {
 	listContacts,
 	mintLink,
 	removeContact,
+	setRole,
 	unbanContact,
 	updateContact
 } from '#lib/server/readers.js';
@@ -49,16 +50,28 @@ const fields = async (request) => Object.fromEntries(await request.formData());
 
 /** @type {import('./$types').Actions} */
 export const actions = {
-	add: async ({ request }) => {
+	/** Let someone in: put them in the book and make the link to send them, in one go. */
+	invite: async ({ request, url }) => {
 		const f = await fields(request);
 		const db = await getDb();
-		const r = await attempt(() => createContact(db, f));
-		return r.ok ? { added: r.value } : fail(400, { error: r.error });
+		const r = await attempt(async () => {
+			const id = await createContact(db, f);
+			return { id, ...(await mintLink(db, id)) };
+		});
+		if (!r.ok) return fail(400, { error: r.error });
+		return { link: { id: r.value.id, url: `${url.origin}/in/${r.value.code}`, expiresAt: r.value.expiresAt } };
 	},
 	save: async ({ request }) => {
 		const f = await fields(request);
 		const db = await getDb();
 		const r = await attempt(() => updateContact(db, String(f.id), f));
+		return r.ok ? { saved: String(f.id) } : fail(400, { error: r.error, id: String(f.id) });
+	},
+	/** Which stories they can read, and nothing else about them. */
+	role: async ({ request }) => {
+		const f = await fields(request);
+		const db = await getDb();
+		const r = await attempt(() => setRole(db, String(f.id), f.role));
 		return r.ok ? { saved: String(f.id) } : fail(400, { error: r.error, id: String(f.id) });
 	},
 	link: async ({ request, url }) => {

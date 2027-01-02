@@ -147,7 +147,8 @@
 	let audioTime = $state(0);
 	/** Sound off, clip still running: the words keep following and the slideshow keeps its timing. Stays set across photos. */
 	let muted = $state(false);
-	const audioSrc = $derived(current?.audio ? `/api/stories/${slug}/audio/${current.audio.id}` : '');
+	const direct = /** @type {((key?: string) => string | undefined) | undefined} */ (getContext('story-media'));
+	const audioSrc = $derived(current?.audio ? (direct?.(current.audio.key) ?? `/api/stories/${slug}/audio/${current.audio.id}`) : '');
 
 	/** iOS: an element that has been load()ed inside a tap may play() later. */
 	function unlockAudio() {

@@ -5,6 +5,7 @@
 	 * loads on demand, same as the public DumpMap.
 	 */
 	import { onMount, onDestroy } from 'svelte';
+	import { parseCoordsInput } from '#lib/coords.js';
 
 	/**
 	 * @type {{
@@ -84,7 +85,9 @@
 				if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
 			}
 		}
-		return null;
+		// "lat lon" with a plus sign, or a full Plus Code.
+		const typed = parseCoordsInput(s);
+		return typed && { lat: typed.lat, lon: typed.lon };
 	}
 	function commitText() {
 		if (!text.trim()) { onChange(undefined); bad = false; return; }

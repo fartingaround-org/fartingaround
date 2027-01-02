@@ -121,9 +121,9 @@ const SITE_FIELDS = /** @type {const} */ ({
 });
 
 /** Only links a browser can follow safely; anything else is dropped. @param {string} v */
-const webUrl = (v) => (/^https?:\/\/\S+$/i.test(v) ? v : '');
+export const webUrl = (v) => (/^https?:\/\/\S+$/i.test(v) ? v : '');
 /** @param {string} v */
-const emailish = (v) => (/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(v) ? v : '');
+export const emailish = (v) => (/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(v) ? v : '');
 
 /**
  * Everything a page needs to show whose site this is. One query, since every
@@ -154,7 +154,9 @@ export async function siteIdentity(host) {
 		homeIntro: text('homeIntro', SITE_DEFAULTS.homeIntro),
 		aboutHeadline: text('aboutHeadline', SITE_DEFAULTS.aboutHeadline),
 		/** The About page's text, in the same plain format as a story's text block. Blank shows the built-in page. */
-		about: text('about')
+		about: text('about'),
+		/** The owner's own picture, for the stamps and the top of the site; '' shows the project's. */
+		picture: sitePictureUrl(stored.get(PICTURE) ?? '')
 	};
 }
 
@@ -171,4 +173,25 @@ export async function setSiteIdentity(fields) {
 		if (field === 'contactEmail') v = emailish(v);
 		await set(key, v);
 	}
+}
+
+// ── The site's own picture ───────────────────────────────────────────────────
+//
+// It is an image like a story's photos, but no story uses it, so /img (which
+// only serves what a published story shows) would refuse it. It has its own
+// address, which serves the one image chosen here and nothing else.
+
+const PICTURE = 'site.picture';
+
+/** @param {string} id */
+const sitePictureUrl = (id) => (id ? `/site-picture/${id}` : '');
+
+/** The image id of the site's picture, or ''. */
+export async function sitePicture() {
+	return (await get(PICTURE)) ?? '';
+}
+
+/** @param {string} id Blank goes back to the project's. */
+export async function setSitePicture(id) {
+	await set(PICTURE, id);
 }

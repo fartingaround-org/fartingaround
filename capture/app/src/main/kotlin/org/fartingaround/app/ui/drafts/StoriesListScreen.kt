@@ -1,37 +1,28 @@
 package org.fartingaround.app.ui.drafts
 
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,157 +35,155 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import org.fartingaround.app.captureApp
+import org.fartingaround.app.data.CaptureSettings
 import org.fartingaround.app.model.LocalStory
+import org.fartingaround.app.model.Stamp
 import org.fartingaround.app.model.SyncState
+import org.fartingaround.app.model.firstPhoto
+import org.fartingaround.app.model.isUntouched
 import org.fartingaround.app.model.label
 import org.fartingaround.app.model.mediaCounts
-import org.fartingaround.app.model.notes
+import org.fartingaround.app.model.stamp
 import org.fartingaround.app.model.str
+import org.fartingaround.app.model.whereabouts
+import org.fartingaround.app.sync.SyncWorker
+import org.fartingaround.app.ui.components.StampMark
 import org.fartingaround.app.ui.components.fmtDay
-import org.fartingaround.app.ui.components.Eyebrow
-import org.fartingaround.app.ui.components.ErrorText
-import org.fartingaround.app.ui.components.Muted
-import org.fartingaround.app.ui.components.SyncBadge
-import org.fartingaround.app.ui.components.rememberSyncLauncher
+import org.fartingaround.app.ui.components.rememberOnline
+import org.fartingaround.app.ui.components.rememberPoster
+import org.fartingaround.app.ui.editor.imageModel
 import org.fartingaround.app.ui.theme.LocalCaptureColors
-import kotlinx.coroutines.launch
+import org.fartingaround.app.ui.theme.imageFilter
 
-/** Create mode home: the stories on this phone, drafts first. */
+/** The desk: what you are still working on first, then what is out. */
 @Composable
 fun StoriesListScreen(onOpen: (String) -> Unit) {
 	val context = LocalContext.current
 	val app = context.captureApp
 	val scope = rememberCoroutineScope()
+	val c = LocalCaptureColors.current
+	val online = rememberOnline()
+	val settings by app.settings.flow.collectAsStateWithLifecycle(initialValue = CaptureSettings())
 	val stories by remember { app.storyStore.sorted() }.collectAsStateWithLifecycle(initialValue = emptyList())
-	val sync = rememberSyncLauncher()
+	val post = rememberPoster()
 	var pulling by remember { mutableStateOf(false) }
 	var pullError by remember { mutableStateOf<String?>(null) }
 
 	fun pull(includePublished: Boolean, quiet: Boolean = false) {
 		scope.launch {
 			pulling = true; if (!quiet) pullError = null
-			try { app.syncEngine.pullDrafts(includePublished) } catch (e: Exception) { if (!quiet) pullError = e.message ?: "Couldn't reach the site" }
+			try { app.syncEngine.pullDrafts(includePublished) } catch (e: Exception) { if (!quiet) pullError = e.message ?: "Couldn’t reach your site" }
 			pulling = false
 		}
 	}
 
-	// Drafts started on the site (or in /admin) should just be here: refresh
-	// quietly every time the list opens, when a token is configured.
+	// Drafts started on the site should just be here: refresh quietly every time
+	// the desk opens, when a token is configured. The same goes the other way,
+	// for anything that was put down with no signal.
 	LaunchedEffect(Unit) {
 		app.storyStore.ensureLoaded()
-		if (app.settings.load().apiToken.isNotBlank()) pull(includePublished = false, quiet = true)
+		if (app.settings.load().apiToken.isNotBlank()) {
+			app.storyStore.stories.value.values.filter { !it.doc.isUntouched && it.docSync != SyncState.ERROR }.forEach { SyncWorker.save(context.applicationContext, it) }
+			pull(includePublished = false, quiet = true)
+		}
 	}
 
-	val drafts = stories.filter { it.isDraft }
-	val published = stories.filterNot { it.isDraft }
+	// One waiting to go out is still a draft, and comes first: it is the one being thought about.
+	val drafts = stories.filter { it.isDraft }.sortedByDescending { it.postTo != null }
+	val out = stories.filterNot { it.isDraft }
+	fun retry(s: LocalStory) { if (s.postTo == null) SyncWorker.save(context.applicationContext, s) else post(listOf(s.localId)) }
 
-	Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-		Row(
-			Modifier.fillMaxWidth().padding(vertical = 12.dp),
-			horizontalArrangement = Arrangement.SpaceBetween,
-			verticalAlignment = Alignment.CenterVertically
-		) {
-			Text("Stories", style = MaterialTheme.typography.headlineLarge)
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				if (stories.any { it.isDirty }) {
-					OutlinedButton(onClick = { sync(stories.filter { it.isDirty }.map { it.localId }) }) { Text("Sync all") }
+	LazyColumn(
+		Modifier.fillMaxSize().background(c.desk),
+		verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 40.dp)
+	) {
+		item {
+			Row(
+				Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.background)
+					.clickable(role = Role.Button) { scope.launch { onOpen(app.storyStore.save(LocalStory.empty()).localId) } }.padding(horizontal = 18.dp, vertical = 20.dp),
+				verticalAlignment = Alignment.CenterVertically
+			) {
+				Column(Modifier.weight(1f)) {
+					Text("Start something", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+					Text("A photo, a few words, your voice", style = MaterialTheme.typography.bodyMedium, color = c.pencil)
 				}
-				// Drafts refresh on their own; this also brings published stories down for editing.
-				OutlinedButton(enabled = !pulling, onClick = { pull(includePublished = true) }) { Text(if (pulling) "…" else "↓ Site") }
-				Button(onClick = {
-					scope.launch { onOpen(app.storyStore.save(LocalStory.empty()).localId) }
-				}) { Text("+ New") }
+				Icon(Icons.Filled.Add, null, Modifier.size(28.dp), tint = c.wax)
 			}
 		}
-		pullError?.let { ErrorText(it) }
-
-		if (stories.isEmpty()) {
-			Column(Modifier.fillMaxWidth().padding(vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-				Text("Nothing here yet.", style = MaterialTheme.typography.headlineSmall)
-				Muted("Tap + New, share photos here from any app, or ↓ Site to pull your stories down.")
-			}
-		} else {
-			LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-				items(drafts, key = { it.localId }) { s -> StoryCard(s, onOpen = { onOpen(s.localId) }, onSync = { sync(listOf(s.localId)) }) }
-				if (published.isNotEmpty()) {
-					item { Eyebrow("Published", Modifier.padding(top = 12.dp)) }
-					items(published, key = { it.localId }) { s -> StoryCard(s, onOpen = { onOpen(s.localId) }, onSync = { sync(listOf(s.localId)) }) }
-				}
+		pullError?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.stamp) } }
+		if (drafts.isNotEmpty()) {
+			item { Heading("Still on your desk") }
+			items(drafts, key = { it.localId }) { s -> StoryCard(s, settings.base, online, { onOpen(s.localId) }) { retry(s) } }
+		}
+		if (out.isNotEmpty()) {
+			item { Heading("Out in the world") }
+			items(out, key = { it.localId }) { s -> StoryCard(s, settings.base, online, { onOpen(s.localId) }) { retry(s) } }
+		}
+		if (stories.isEmpty()) item {
+			Text("A clean desk. Share photos here from any app, or start above.", style = MaterialTheme.typography.bodyLarge, color = c.onDeskSoft, modifier = Modifier.padding(top = 18.dp))
+		}
+		item {
+			// Drafts come down by themselves; this also brings the posted ones, to change them here.
+			TextButton(enabled = !pulling, onClick = { pull(includePublished = true) }, colors = ButtonDefaults.textButtonColors(contentColor = c.onDesk, disabledContentColor = c.onDeskSoft)) {
+				Text(if (pulling) "Looking on your site…" else "Bring down what’s posted")
 			}
 		}
 	}
 }
 
 @Composable
-private fun StoryCard(s: LocalStory, onOpen: () -> Unit, onSync: () -> Unit) {
+private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, color = LocalCaptureColors.current.onDesk, modifier = Modifier.padding(top = 14.dp).semantics { heading() })
+
+/** One story on the desk: a picture of it, what it is called, where it is, and the stamp that says who sees it. */
+@Composable
+private fun StoryCard(s: LocalStory, imgBase: String, online: Boolean, onOpen: () -> Unit, onRetry: () -> Unit) {
 	val c = LocalCaptureColors.current
+	val blobs = LocalContext.current.captureApp.blobStore
 	val counts = s.doc.mediaCounts()
-	val notes = s.doc.notes
-	// No title: called by a caption or its first line, set quieter than a title.
-	val titled = s.title.isNotBlank()
-	val label = s.doc.label
+	val line = s.whereabouts(online)
+	// Out and settled says nothing but its stamp. Anything else is worth a line.
+	val settled = !s.isDraft && !s.isDirty && !s.changed
+	val pic = s.doc.str("coverImageId")?.takeIf { it.isNotBlank() } ?: s.doc.firstPhoto()
 
 	Row(
-		Modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(4.dp))
-			.background(MaterialTheme.colorScheme.surfaceVariant)
-			.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
-			.clickable(onClick = onOpen),
-		verticalAlignment = Alignment.CenterVertically
+		Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.background).clickable(onClick = onOpen).padding(12.dp),
+		horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
 	) {
-		Column(Modifier.weight(1f).padding(14.dp)) {
-			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-				Text(
-					label,
-					style = if (titled) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
-					maxLines = 2, overflow = TextOverflow.Ellipsis,
-					modifier = Modifier.weight(1f)
-				)
-				Spacer(Modifier.width(8.dp))
-				if (s.conflict != null) {
-					Text("CONFLICT", style = MaterialTheme.typography.labelSmall, color = c.wax)
-				} else {
-					SyncBadge(s.docSync, dirty = s.isDirty)
-				}
-			}
-			// Not when the label above is already those same words.
-			if (notes.isNotBlank() && (titled || !notes.trim().startsWith(label.trimEnd('…')))) {
-				Text(
-					notes, style = MaterialTheme.typography.bodyMedium,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-					maxLines = 2, overflow = TextOverflow.Ellipsis,
-					modifier = Modifier.padding(top = 4.dp)
-				)
-			}
+		if (pic != null) AsyncImage(imageModel(s, pic, imgBase, 240, blobs), null, Modifier.size(64.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentScale = ContentScale.Crop, colorFilter = imageFilter())
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+			// No title: called by a caption or its first line, set quieter than a title.
+			Text(s.doc.label, style = if (s.title.isNotBlank()) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			// Media counts sit in the text as small line icons, so they take the
 			// text's colour (and astro's red) instead of being colour emoji.
 			val meta = buildAnnotatedString {
-				var first = true
-				fun sep() { if (!first) append(" · "); first = false }
-				sep(); append(fmtDay(s.doc.str("date") ?: ""))
-				s.doc.str("location")?.takeIf { it.isNotBlank() }?.let { sep(); append(it) }
-				if (counts.photos > 0) { sep(); appendInlineContent("photo", "photos"); append(" ${counts.photos}") }
-				if (counts.audio > 0) { sep(); appendInlineContent("audio", "recordings"); append(" ${counts.audio}") }
-				if (counts.video > 0) { sep(); appendInlineContent("video", "videos"); append(" ${counts.video}") }
-				if (!s.isDraft) { sep(); append("published") }
-				if (s.isPrivate) { sep(); append("private") }
+				append(fmtDay(s.doc.str("date") ?: ""))
+				s.doc.str("location")?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+				if (counts.photos > 1) { append(" · "); appendInlineContent("photo", "photos"); append(" ${counts.photos}") }
+				if (counts.audio > 0) { append(" · "); appendInlineContent("audio", "recordings"); append(" ${counts.audio}") }
+				if (counts.video > 0) { append(" · "); appendInlineContent("video", "videos"); append(" ${counts.video}") }
 			}
-			Text(meta, inlineContent = metaIcons(c.pencil), style = MaterialTheme.typography.bodySmall, color = c.pencil, modifier = Modifier.padding(top = 6.dp))
+			Text(meta, inlineContent = metaIcons(c.pencil), style = MaterialTheme.typography.bodySmall, color = c.pencil)
+			if (!settled) Text(line.text, style = MaterialTheme.typography.bodySmall, color = if (line.bad) c.wax else MaterialTheme.colorScheme.onSurfaceVariant)
+			if (s.docSync == SyncState.ERROR && s.conflict == null) TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
 		}
-		// Only rows with something unsent offer a Sync; "Sync all" covers the rest.
-		if (s.isDirty && s.conflict == null) {
-			Box(Modifier.padding(end = 6.dp)) {
-				TextButton(onClick = onSync, enabled = s.docSync != SyncState.SYNCING) {
-					Text(if (s.docSync == SyncState.SYNCING) "…" else "Sync", style = MaterialTheme.typography.labelMedium)
-				}
-			}
-		}
+		StampMark(s.postTo ?: s.stamp, 40.dp, said = when (s.postTo ?: s.stamp) { Stamp.EVERYONE -> "For everyone"; Stamp.MEMBERS -> "For members"; else -> "No stamp yet: only you" })
 	}
 }
 

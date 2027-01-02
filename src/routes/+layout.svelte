@@ -31,6 +31,9 @@
 		return page.url.pathname === path || (path !== '/' && page.url.pathname.startsWith(path + '/'));
 	};
 
+	// The author's side has a header of its own (admin/+layout.svelte).
+	const backstage = $derived(page.url.pathname === '/admin' || page.url.pathname.startsWith('/admin/'));
+
 	// ── Links that do not fit ────────────────────────────────────────────────
 	// The header is one row. When the links are wider than the room beside the
 	// logo, the last ones fold into a menu behind a button, and come back out
@@ -65,7 +68,7 @@
 		fitCount = n;
 	}
 
-	onMount(() => {
+	$effect(() => {
 		if (!navEl || !measureEl) return;
 		// The row's width changes with the window; the copy's with the fonts.
 		const ro = new ResizeObserver(fit);
@@ -128,10 +131,13 @@
 
 <svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
 
+{#if backstage}
+	{@render children?.()}
+{:else}
 <div class="site">
 	<header class="site-header">
 		<a class="mark" href="/" aria-label={`${data.site.name} — home`}>
-			<img class="mark-logo" src="/FartingAround.png" alt="" width="56" height="74" />
+			<img class="mark-logo" class:own-picture={data.site.picture} src={data.site.picture || '/FartingAround.png'} alt="" width="56" height="74" />
 			<span class="mark-text">
 				<span class="mark-domain">{mark.main}</span>{#if mark.tld}<span class="mark-tld">{mark.tld}</span>{/if}
 			</span>
@@ -232,6 +238,7 @@
 		</button>
 	</footer>
 </div>
+{/if}
 
 <style>
 	.site { display: grid; grid-template-rows: auto 1fr auto; min-height: 100dvh; }
@@ -248,6 +255,8 @@
 	.mark-logo {
 		width: 44px;
 		height: auto;
+		max-height: 60px;
+		object-fit: contain;
 		mix-blend-mode: var(--logo-blend, multiply);
 		transform: rotate(-3deg);
 		transition: transform 0.3s ease;

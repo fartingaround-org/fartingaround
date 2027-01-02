@@ -9,12 +9,14 @@ import { storyMediaRefs } from '../story-media-refs.js';
 
 export { storyMediaRefs };
 
-/** @param {import('#lib/types.js').Story} story */
-export async function deleteStoryMedia(story) {
-	const refs = storyMediaRefs(story);
+/** A story's files, and those only its waiting changes use. @param {import('./stories.js').StoryAndWaiting} both */
+export async function deleteStoryMedia({ story, waiting }) {
+	const refs = [story, ...(waiting ? [waiting] : [])].map(storyMediaRefs);
+	/** @param {'imageIds' | 'objectKeys' | 'objectPrefixes'} kind */
+	const all = (kind) => [...new Set(refs.flatMap((r) => r[kind]))];
 	await Promise.allSettled([
-		...refs.imageIds.map((id) => deleteImage(id)),
-		...refs.objectKeys.map((k) => deleteObject(k)),
-		...refs.objectPrefixes.map((p) => deletePrefix(p))
+		...all('imageIds').map((id) => deleteImage(id)),
+		...all('objectKeys').map((k) => deleteObject(k)),
+		...all('objectPrefixes').map((p) => deletePrefix(p))
 	]);
 }

@@ -54,7 +54,7 @@
 
 <section class="hero">
 	<div class="logo-stage">
-		<img class="hero-logo" src="/FartingAround.png" alt={`An ink illustration of a figure with stars and rings shooting out — the ${site.name} logo`} />
+		<img class="hero-logo" class:own-picture={site.picture} src={site.picture || '/FartingAround.png'} alt={site.picture ? `The picture of ${site.name}` : `An ink illustration of a figure with stars and rings shooting out — the ${site.name} logo`} />
 	</div>
 
 	{#if site.homeEyebrow}<p class="eyebrow">{site.homeEyebrow}</p>{/if}

@@ -294,3 +294,12 @@ test('a reader deleting their own account is the same as being removed', async (
 	assert.equal(await readers.readerForToken(db, feed), null);
 	assert.equal(await status(id), undefined);
 });
+
+test('setRole changes what someone may read, and nothing else about them', async () => {
+	const id = await readers.createContact(db, { displayName: 'Sam', note: 'from the boat', role: 'commenter' });
+	await readers.setRole(db, id, 'member');
+	const [c] = await readers.listContacts(db);
+	assert.deepEqual([c.role, c.displayName, c.note], ['member', 'Sam', 'from the boat']);
+	await assert.rejects(readers.setRole(db, id, 'owner'), { code: 'invalid' });
+	await assert.rejects(readers.setRole(db, 'nobody', 'member'), { code: 'not_found' });
+});

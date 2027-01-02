@@ -1,15 +1,9 @@
 package org.fartingaround.app.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
-import org.fartingaround.app.model.SyncState
 import org.fartingaround.app.ui.theme.LocalCaptureColors
 import java.time.Instant
 import java.time.ZoneId
@@ -37,27 +31,6 @@ fun Muted(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun ErrorText(text: String, modifier: Modifier = Modifier) {
 	Text(text, style = MaterialTheme.typography.bodySmall, color = LocalCaptureColors.current.wax, modifier = modifier)
-}
-
-/** local / syncing… / synced / error pill. */
-@Composable
-fun SyncBadge(state: SyncState, dirty: Boolean = false) {
-	val c = LocalCaptureColors.current
-	val (label, bg, fg) = when {
-		state == SyncState.SYNCED && !dirty -> Triple("synced", MaterialTheme.colorScheme.surfaceVariant, c.postmark) // the normal state stays quiet
-		state == SyncState.SYNCING -> Triple("syncing…", c.stamp, MaterialTheme.colorScheme.onBackground)
-		state == SyncState.ERROR -> Triple("error", c.wax, MaterialTheme.colorScheme.background)
-		else -> Triple("local", MaterialTheme.colorScheme.surfaceVariant, c.pencil)
-	}
-	Text(
-		label.uppercase(),
-		style = MaterialTheme.typography.labelSmall,
-		color = fg,
-		modifier = Modifier
-			.clip(RoundedCornerShape(2.dp))
-			.background(bg)
-			.padding(horizontal = 6.dp, vertical = 2.dp)
-	)
 }
 
 private val shortFmt = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault())

@@ -136,7 +136,7 @@ export async function POST({ url, locals }) {
 		const unmatchedAtts = videoAtts.length - pairs;
 
 		if (!dry) {
-			await putStory({ .../** @type {any} */ (story), blocks: newBlocks });
+			await putStory({ .../** @type {any} */ (story), blocks: newBlocks }, { keepWaiting: true });
 		}
 
 		report.push({

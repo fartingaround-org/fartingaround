@@ -8,7 +8,8 @@
 
 	const slugFromParent = /** @type {(() => string | undefined) | undefined} */ (getContext('story-slug'));
 	const slug = $derived(slugFromParent?.() ?? page.params.slug);
-	const src = $derived(`/api/stories/${slug}/video/${block.id}`);
+	const direct = /** @type {((key?: string) => string | undefined) | undefined} */ (getContext('story-media'));
+	const src = $derived(direct?.(block.r2Key) ?? `/api/stories/${slug}/video/${block.id}`);
 	const poster = $derived(block.posterImageId ? imageUrl(block.posterImageId, { w: 1200, fit: 'cover', q: 80 }) : undefined);
 
 	const sizeClass = $derived(block.size || 'wide');

@@ -33,3 +33,18 @@ export function getYear(iso) {
 	const d = new Date(iso);
 	return Number.isNaN(d.getTime()) ? 0 : d.getUTCFullYear();
 }
+
+/**
+ * How long ago something was, in words.
+ * @param {string} iso @param {number} [now]
+ */
+export function ago(iso, now = Date.now()) {
+	const mins = Math.round((now - Date.parse(iso)) / 60_000);
+	if (!Number.isFinite(mins)) return '';
+	if (mins < 1) return 'just now';
+	if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+	const hours = Math.round(mins / 60);
+	if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+	const days = Math.round(hours / 24);
+	return days === 1 ? 'yesterday' : days < 14 ? `${days} days ago` : `on ${formatDateShort(iso)}`;
+}

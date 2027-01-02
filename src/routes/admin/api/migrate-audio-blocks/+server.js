@@ -173,7 +173,7 @@ export async function POST({ url, locals }) {
 		}
 
 		if (replaced.length > 0 && !dry) {
-			await putStory({ .../** @type {any} */ (story), blocks: newBlocks });
+			await putStory({ .../** @type {any} */ (story), blocks: newBlocks }, { keepWaiting: true });
 		}
 
 		const mismatch = remainingAtts.length - pairs;

@@ -5,15 +5,21 @@ It has no site built in: on first run, Create asks for your site's address and
 capture token (`fa env get CAPTURE_API_TOKEN` on the server). Consume, the
 reader, works without one.
 
-**Write** goes from rough notes to a published story without a laptop: share
-photos in from any app (three or more become a photo dump), take photos and
-video with the phone's own camera app, record audio — a standalone clip or a
-*spoken caption* on a dump photo — jot notes, tags and a GPS drop with
-weather + moon phase, then sync. The phone edits the same story JSON the web
-editor at `/admin` does, through `/api/v1/stories` (see `../docs/api-v1.md`);
-a draft is just a story with `draft: true`, and publishing is a switch.
-Edits made on the site and on the phone are reconciled with a simple
-"changed on the site — keep mine / take theirs" prompt.
+**Write** opens on your desk: what you are still working on, then what is out.
+A story is written on a page that looks like the story. Photos come first:
+take one, pick some, film, record your voice, or write, and each lands where
+you are. Three photos in a row make a pile, which can be sorted by hand. Share
+photos in from any app, into a new story or one already started. When, where
+(a GPS drop with weather + moon phase), tags and cover sit behind one line.
+
+There is nothing to save. A draft is kept on the phone as you write and goes
+to the site by itself when you put it down, so a laptop can pick it up. One
+button, **Post**, asks who gets it and sends it, now or when there is signal.
+Changes to a story that is already out are kept the same way, and its readers
+see them when you press **Update**.
+The phone edits the same story JSON the web editor at `/admin` does, through
+`/api/v1/stories` (see `../docs/api-v1.md`). A story changed on the site and
+on the phone asks which one to keep.
 
 **Read** is an RSS/JSON Feed reader that renders `_fartingaround` stories
 natively (photo dumps, galleries, maps, audio) and shows everything else as
@@ -41,11 +47,13 @@ capture/
     kotlin/org/fartingaround/app/
       CaptureApp.kt          Application: hand-wired singletons, Coil loader
       MainActivity.kt        Compose host
-      ShareActivity.kt       ACTION_SEND(_MULTIPLE) → new draft story (dump block)
+      ShareActivity.kt       ACTION_SEND(_MULTIPLE) → a new story, or one already started
       model/
         Types.kt             Coords, Weather/AstroSnapshot, SyncState, ids
         Story.kt             LocalStory (the doc as JsonObject + pending media)
         StoryDoc.kt          typed, lossless access to the Story JSON; block builders
+        Posting.kt           who gets a story, and where it is on its way there
+        Typed.kt             what is being typed never loses to a save coming back
       data/
         StoryStore.kt        one JSON file per story, exposed as a StateFlow;
                              one-time import of the old drafts/ folder
@@ -66,8 +74,9 @@ capture/
       ui/
         AppNav.kt            top bar, tabs, NavHost
         theme/Theme.kt       paper, ink + night-vision palettes
-        drafts/              StoriesListScreen (drafts first, pull from site)
-        editor/              StoryEditorScreen, BlockCard, CaptureBar, players
+        drafts/              StoriesListScreen (the desk), SharePage, preview
+        editor/              StoryEditorScreen (the page), StoryPage (every change to it, and
+                             Undo), PageBlock, PageSheets, PostSheet, Sorter, CaptureBar
         settings/, live/
 ```
 
@@ -115,9 +124,22 @@ permission is needed — the system camera app takes the picture.
 
 ## Sync behaviour
 
-Tap **Sync** on a story (or **Sync all**). Each story becomes one WorkManager
-job with a progress notification; it needs a network connection and runs as a
-foreground data-sync service so Android won't kill it mid-upload.
+Two things send a story, each as a WorkManager job that runs as a foreground
+data-sync service so Android won't kill it mid-upload:
+
+- **Post** (or Update, or Take it back) goes on any connection and waits for
+  one when there is none. Until the site has it, the stamp is kept beside the
+  document (`LocalStory.postTo`), so a waiting story is still a draft and can
+  be held back.
+- **A story put down** (leaving the page, or the app) saves itself quietly. One
+  with film still to go up waits for Wi-Fi. Changes to a posted story go to
+  wait beside it on the site (`PUT …/waiting`), where the laptop finds them
+  too; its readers see them only after Update. What readers have is kept in
+  `LocalStory.posted`, to put it back. Choosing another stamp changes only who
+  sees the story (`PUT …/stamp`), unless the changes are sent along. The rules
+  are in `../docs/models/waiting-changes.als`.
+
+Each run does the same two steps:
 
 1. Every pending media file is uploaded and its `pending:<id>` placeholder in
    the document replaced with the real value:
@@ -128,19 +150,25 @@ foreground data-sync service so Android won't kill it mid-upload.
      photo's `audio`). Audio bytes are kept on the phone for playback and
      transcription.
 2. The document: `POST /api/v1/stories` the first time (the site picks the
-   slug), afterwards `PUT /api/v1/stories/:slug` with `If-Match` set to the
-   `updatedAt` this copy was based on. A 409 means the story was saved on the
-   site in the meantime; the editor shows **Keep mine / Take the site's**.
+   slug), afterwards a `PUT` with `If-Match` set to the version this copy was
+   based on. A 409 means the story was saved on the
+   site in the meantime.
 
-A failure stops that story's sync and is written onto the story (red text in
-the editor). Nothing retries by itself; fix the cause and tap Sync again.
+The page then asks which to keep, except when the "other" change is our own
+last save, whose answer was lost with the signal.
 
-**↓ From site** on the list pulls the site's drafts (including ones created in
-`/admin` or migrated from the old drafts table) onto the phone; a local copy
-with unsynced edits is never overwritten.
+Words typed while a story is on its way are kept as changes the site doesn't
+have yet; they are not posted with it. When the site can't be reached, the
+story goes back to waiting and is tried again by itself. Any other failure
+stops and is written onto the story, with a **Try again**.
 
-Not on the phone yet (edit on the site): diptychs, cover image + focus. Blocks
-of those kinds can be reordered or removed here but not edited. Astro
+**Bring down what's posted** on the desk fetches posted stories to change them
+here. Drafts, and posted stories with changes waiting, come down by
+themselves, also when they were started in `/admin`. A
+local copy with changes the site doesn't have is never overwritten.
+
+Not on the phone yet (edit on the site): pairs of photos (diptychs). They can
+be reordered or removed here but not edited. Astro
 galleries are retired: existing ones display and can be reordered or removed,
 but can't be edited or added anywhere.
 
