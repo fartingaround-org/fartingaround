@@ -6,6 +6,10 @@ import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /** Small helpers for reading media metadata off local files. All best-effort. */
 object MediaInfo {
@@ -32,6 +36,16 @@ object MediaInfo {
 	fun gps(file: File): Pair<Double, Double>? = runCatching {
 		ExifInterface(file).latLong?.let { it[0] to it[1] }
 	}.getOrNull()
+
+	/** When the photo says it was taken, as the site writes it (an instant, in UTC). A camera that gives no zone is taken to be in this phone's. */
+	fun takenAt(file: File): String? = runCatching {
+		val exif = ExifInterface(file)
+		val at = LocalDateTime.parse(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)!!.trim(), EXIF_TIME)
+		val zone = runCatching { ZoneOffset.of(exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)!!.trim()) }.getOrDefault(ZoneId.systemDefault())
+		at.atZone(zone).toInstant().toString()
+	}.getOrNull()
+
+	private val EXIF_TIME = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
 
 	/** True when EXIF says the image is turned 90°/270°. */
 	fun isRotated90(file: File): Boolean = runCatching {

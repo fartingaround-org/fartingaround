@@ -32,10 +32,14 @@ data class LocalStory(
 	val syncError: String? = null,
 	/** The server's copy, when our last PUT was refused with 409. Resolved by SyncEngine.resolveConflict. */
 	val conflict: JsonObject? = null,
+	/** A stamp chosen here that the site doesn't have yet (see [Stamp]): the story is waiting to go out, or to come back. */
+	val postTo: String? = null,
+	/** We asked the site to make this story and never heard back: it may be there already. */
+	val askedToCreate: Boolean = false,
 	val createdAt: String,
 	val updatedAt: String
 ) {
-	val isDirty: Boolean get() = docSync != SyncState.SYNCED || pending.isNotEmpty()
+	val isDirty: Boolean get() = docSync != SyncState.SYNCED || pending.isNotEmpty() || postTo != null
 	val title: String get() = doc.str("title") ?: ""
 	val isDraft: Boolean get() = doc.bool("draft") ?: true
 	/** Members only. Absent means the site decides (its default for a new story, or what it already stored). */

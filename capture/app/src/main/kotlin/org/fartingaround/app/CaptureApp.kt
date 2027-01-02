@@ -3,6 +3,7 @@ package org.fartingaround.app
 import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -29,6 +30,8 @@ import org.fartingaround.app.sync.SyncWorker
  * six objects; anything that needs them reaches for `context.captureApp`.
  */
 class CaptureApp : Application(), SingletonImageLoader.Factory {
+	/** For writes that must finish after the screen that made them is gone: the last words typed before going back. In order, on the main thread. */
+	val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 	val blobStore by lazy { BlobStore(this) }
 	val storyStore by lazy { StoryStore(this, blobStore) }
 	val settings by lazy { Settings(this) }

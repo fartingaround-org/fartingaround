@@ -56,6 +56,8 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 			migrateLegacyDrafts()
 			_stories.value = dir.listFiles { f -> f.extension == "json" }
 				?.mapNotNull { f -> runCatching { AppJson.decodeFromString(LocalStory.serializer(), f.readText()) }.getOrNull() }
+				// Nothing is on its way yet in a process that has only just started.
+				?.map { if (it.docSync == SyncState.SYNCING) it.copy(docSync = SyncState.LOCAL) else it }
 				?.associateBy { it.localId }
 				?: emptyMap()
 		}
@@ -96,6 +98,14 @@ class StoryStore(context: Context, private val blobs: BlobStore) {
 	/** Mark the document edited (anything the user changed by hand). */
 	suspend fun edit(localId: String, transform: (JsonObject) -> JsonObject): LocalStory? =
 		update(localId) { s -> s.copy(doc = transform(s.doc), docSync = SyncState.LOCAL, syncError = null) }
+
+	/**
+	 * Choose who gets the story: a [org.fartingaround.app.model.Stamp]. It goes
+	 * out with the next send, now or when there is signal. Null thinks better of it.
+	 */
+	suspend fun stampFor(localId: String, to: String?): LocalStory? = update(localId) { s ->
+		s.copy(postTo = to, syncError = null, docSync = if (s.docSync == SyncState.ERROR) SyncState.LOCAL else s.docSync)
+	}
 
 	/** Forget the local copy and any bytes it still holds. The server copy is untouched. */
 	suspend fun delete(localId: String) {

@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -42,6 +43,7 @@ object Paper {
 	val wax = Color(0xFFB3322A)
 	val postmark = Color(0xFF2A3A52)
 	val stamp = Color(0xFFD9B96A)
+	val onDeskSoft = Color(0xFFC9D3E2)
 }
 
 object Ink {
@@ -54,6 +56,7 @@ object Ink {
 	val wax = Color(0xFFE2655A)
 	val postmark = Color(0xFF9FB4D6)
 	val stamp = Color(0xFFD9B96A)
+	val desk = Color(0xFF141B27)
 }
 
 object AstroRed {
@@ -66,6 +69,7 @@ object AstroRed {
 	val wax = Color(0xFFFF2A2A)
 	val postmark = Color(0xFFD23030)
 	val stamp = Color(0xFF802020)
+	val desk = Color(0xFF0A0202)
 }
 
 /** Semantic extras Material3's scheme has no slot for. */
@@ -76,12 +80,23 @@ data class CaptureColors(
 	val postmark: Color,
 	val stamp: Color,
 	val isAstro: Boolean,
+	/** The author's side: blue is the desk you work at, paper is the story. Words on it, and quieter words. */
+	val desk: Color,
+	val onDesk: Color,
+	val onDeskSoft: Color,
+	/** The members' stamp; [stamp] is everyone's. */
+	val sky: Color,
 	/** True for ink and astro: anything that needs to know it sits on a dark ground. */
 	val isDark: Boolean = isAstro
 )
 
+private val paperColors = CaptureColors(
+	Paper.pencil, Paper.pencilSoft, Paper.wax, Paper.postmark, Paper.stamp, isAstro = false,
+	desk = Paper.postmark, onDesk = Paper.paper, onDeskSoft = Paper.onDeskSoft, sky = Ink.postmark
+)
+
 val LocalCaptureColors = staticCompositionLocalOf {
-	CaptureColors(Paper.pencil, Paper.pencilSoft, Paper.wax, Paper.postmark, Paper.stamp, isAstro = false)
+	paperColors
 }
 
 private val paperScheme: ColorScheme = lightColorScheme(
@@ -196,9 +211,9 @@ fun CaptureTheme(theme: ThemeName, content: @Composable () -> Unit) {
 	val ink = theme == ThemeName.INK || (theme == ThemeName.AUTO && isSystemInDarkTheme())
 	val dark = astro || ink
 	val extras = when {
-		astro -> CaptureColors(AstroRed.pencil, AstroRed.pencilSoft, AstroRed.wax, AstroRed.postmark, AstroRed.stamp, isAstro = true)
-		ink -> CaptureColors(Ink.pencil, Ink.pencilSoft, Ink.wax, Ink.postmark, Ink.stamp, isAstro = false, isDark = true)
-		else -> CaptureColors(Paper.pencil, Paper.pencilSoft, Paper.wax, Paper.postmark, Paper.stamp, isAstro = false)
+		astro -> CaptureColors(AstroRed.pencil, AstroRed.pencilSoft, AstroRed.wax, AstroRed.postmark, AstroRed.stamp, isAstro = true, desk = AstroRed.desk, onDesk = AstroRed.ink, onDeskSoft = AstroRed.inkSoft, sky = AstroRed.pencil)
+		ink -> CaptureColors(Ink.pencil, Ink.pencilSoft, Ink.wax, Ink.postmark, Ink.stamp, isAstro = false, isDark = true, desk = Ink.desk, onDesk = Paper.paper, onDeskSoft = Paper.onDeskSoft, sky = Ink.postmark)
+		else -> paperColors
 	}
 
 	// The theme can differ from the phone's own light/dark setting, so tell the
@@ -220,6 +235,20 @@ fun CaptureTheme(theme: ThemeName, content: @Composable () -> Unit) {
 			typography = CaptureTypography,
 			content = content
 		)
+	}
+}
+
+/** While this is on the screen the phone's own bars sit on the desk's blue, so their icons are light; then back to what the theme wants. */
+@Composable
+fun BarsOnDesk() {
+	val view = LocalView.current
+	val dark = LocalCaptureColors.current.isDark
+	if (view.isInEditMode) return
+	DisposableEffect(dark) {
+		val window = (view.context as? Activity)?.window
+		fun light(on: Boolean) { if (window != null) WindowCompat.getInsetsController(window, view).apply { isAppearanceLightStatusBars = on; isAppearanceLightNavigationBars = on } }
+		light(false)
+		onDispose { light(!dark) }
 	}
 }
 

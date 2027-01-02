@@ -22,7 +22,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-class ApiException(message: String, val status: Int? = null, val code: String? = null) : Exception(message)
+/** [offline]: the site was never reached, so nothing is wrong with the story and trying again later is right. */
+class ApiException(message: String, val status: Int? = null, val code: String? = null, val offline: Boolean = false) : Exception(message)
 
 /**
  * Client for the site's `/api/v1` authoring API (docs/api-v1.md on the web
@@ -91,8 +92,8 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 			val url = "$base/api/v1/stories/$slug" + if (force) "?force=1" else ""
 			val b = auth(Request.Builder().url(url)).put(doc.toString().toRequestBody(JSON))
 			if (ifMatch != null && !force) b.header("If-Match", "\"$ifMatch\"")
-			val res = try { http.newCall(b.build()).execute() } catch (e: Exception) {
-				throw ApiException("Network error reaching $url: ${e.message}")
+			val res = try { http.newCall(b.build()).execute() } catch (e: java.io.IOException) {
+				throw ApiException("Network error reaching $url: ${e.message}", offline = true)
 			}
 			res.use {
 				val text = it.body?.string() ?: ""
@@ -172,8 +173,8 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 		private suspend fun execute(req: Request, what: String): JsonElement = withContext(Dispatchers.IO) {
 			val res = try {
 				http.newCall(req).execute()
-			} catch (e: Exception) {
-				throw ApiException("Network error reaching ${req.url} ($what): ${e.message}")
+			} catch (e: java.io.IOException) {
+				throw ApiException("Network error reaching ${req.url} ($what): ${e.message}", offline = true)
 			}
 			res.use {
 				val text = it.body?.string() ?: ""
@@ -193,8 +194,8 @@ class ApiClient(val http: OkHttpClient = defaultHttp()) {
 		val req = Request.Builder().url(url).put(file.asRequestBody(mimeType.toMediaType())).build()
 		val res = try {
 			http.newCall(req).execute()
-		} catch (e: Exception) {
-			throw ApiException("Upload failed (network): ${e.message}")
+		} catch (e: java.io.IOException) {
+			throw ApiException("Upload failed (network): ${e.message}", offline = true)
 		}
 		res.use {
 			if (!it.isSuccessful) throw ApiException("Upload failed: ${it.code} ${it.body?.string()?.take(200)}", it.code)

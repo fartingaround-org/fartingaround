@@ -127,6 +127,41 @@ fun JsonObject.moveBlock(id: String, delta: Int): JsonObject {
 	return withBlocks(list)
 }
 
+/** Put a block right after another one, or at the end when there is no such block. */
+fun JsonObject.insertAfter(afterId: String?, block: JsonObject): JsonObject {
+	val i = blocks.indexOfFirst { it.str("id") == afterId }
+	return if (i < 0) appendBlock(block) else withBlocks(blocks.take(i + 1) + block + blocks.drop(i + 1))
+}
+
+/** Move a block to a place in the list (0 is the top). */
+fun JsonObject.moveBlockTo(id: String, to: Int): JsonObject {
+	val list = blocks.toMutableList()
+	val i = list.indexOfFirst { it.str("id") == id }
+	if (i < 0) return this
+	val b = list.removeAt(i)
+	list.add(to.coerceIn(0, list.size), b)
+	return withBlocks(list)
+}
+
+/** Write a block's words, making the paragraph when it isn't there yet: the empty one at the end of the page is not in the story until something is typed in it. */
+fun JsonObject.withWords(id: String, body: String): JsonObject = when {
+	blocks.any { it.str("id") == id } -> updateBlock(id) { it.with("body", body) }
+	body.isBlank() -> this
+	else -> appendBlock(StoryDoc.textBlock(body).with("id", id))
+}
+
+private val WORDS = setOf("text", "heading", "pull", "aside", "code")
+
+/** Without the words blocks nobody wrote in. Left where they are on the phone; never sent. */
+fun JsonObject.tidied(): JsonObject {
+	val kept = blocks.filterNot { it.str("type") in WORDS && it.str("body").isNullOrBlank() && it.str("caption").isNullOrBlank() }
+	return if (kept.size == blocks.size) this else withBlocks(kept)
+}
+
+/** Nothing of anyone's in it: a story opened and left again. */
+val JsonObject.isUntouched: Boolean get() =
+	tidied().blocks.isEmpty() && listOf("title", "location", "summary", "coverImageId").all { str(it).isNullOrBlank() } && strs("tags").isEmpty() && obj("coords") == null
+
 /** The leading text block is "notes" in the capture UI: read it… */
 val JsonObject.notes: String get() = blocks.firstOrNull { it.str("type") == "text" }?.str("body") ?: ""
 
@@ -188,13 +223,119 @@ fun JsonObject.addPhotos(photos: List<JsonObject>): JsonObject {
 
 	val loose = blocks.filter { it.str("type") == "photo" }
 	if (loose.size + photos.size >= 3) {
-		val merged = loose.map { b -> StoryDoc.dumpPhoto(b.str("imageId") ?: "", b.int("w"), b.int("h"), b.str("caption")).with("exif", b["exif"]) } + photos
+		val merged = loose.map { it.asDumpPhoto() } + photos
 		val firstIdx = blocks.indexOfFirst { it.str("type") == "photo" }
 		val rest = blocks.filterNot { it.str("type") == "photo" }
 		val at = if (firstIdx < 0) rest.size else minOf(firstIdx, rest.size)
 		return withBlocks(rest.take(at) + StoryDoc.dumpBlock(merged) + rest.drop(at))
 	}
-	return photos.fold(this) { doc, p -> doc.appendBlock(StoryDoc.photoBlock(p.str("imageId")!!, p.str("caption")).with("w", p.int("w")).with("h", p.int("h")).with("exif", p["exif"])) }
+	return photos.fold(this) { doc, p -> doc.appendBlock(p.asPhotoBlock()) }
+}
+
+/**
+ * Add photos after the block being worked on. Into a pile when that is where
+ * you are; otherwise beside it, where three or more photos in a row (the ones
+ * already there counted) become one pile. With no such block, [addPhotos].
+ *
+ * Returns the story and the block the photos are in, so the next ones follow.
+ */
+fun JsonObject.addPhotosAfter(afterId: String?, photos: List<JsonObject>): Pair<JsonObject, String?> {
+	val list = blocks
+	val i = list.indexOfFirst { it.str("id") == afterId }
+	if (photos.isEmpty()) return this to afterId
+	if (i < 0) {
+		val next = addPhotos(photos)
+		return next to next.blocks.lastOrNull { it.str("type") == "dump" || it.str("type") == "photo" }?.str("id")
+	}
+	if (list[i].str("type") == "dump") return updateBlock(afterId!!) { d -> d.with("photos", JsonArray(d.objs("photos") + photos)) } to afterId
+
+	// The run of single photos we are standing in, if any.
+	var from = i + 1; var to = i + 1
+	if (list[i].str("type") == "photo") {
+		from = i; while (from > 0 && list[from - 1].str("type") == "photo") from--
+		while (to < list.size && list[to].str("type") == "photo") to++
+	}
+	val run = list.subList(from, to)
+	if (run.size + photos.size >= 3) {
+		val at = i + 1 - from
+		val loose = run.map { it.asDumpPhoto() }
+		val dump = StoryDoc.dumpBlock(loose.take(at) + photos + loose.drop(at))
+		return withBlocks(list.take(from) + dump + list.drop(to)) to dump.str("id")
+	}
+	val added = photos.map { it.asPhotoBlock() }
+	return withBlocks(list.take(i + 1) + added + list.drop(i + 1)) to added.last().str("id")
+}
+
+/**
+ * Put what another app shared into a story. In a new one the words come first
+ * and a subject is its title; in one already started everything goes at the
+ * end, where it can be seen to have arrived, and its title stays.
+ */
+fun JsonObject.withShared(photos: List<JsonObject>, others: List<JsonObject>, text: String?, subject: String?): JsonObject {
+	var d = if (str("title").isNullOrBlank() && blocks.isEmpty()) with("title", subject?.trim().orEmpty()) else this
+	if (!text.isNullOrBlank()) d = d.appendBlock(StoryDoc.textBlock(text.trim()))
+	others.forEach { d = d.appendBlock(it) }
+	val end = d.blocks.lastOrNull()?.str("id")
+	return d.addPhotosAfter(end, photos).first
+}
+
+/** What a photo carries whichever way it is shown. */
+private val PHOTO_FIELDS = listOf("w", "h", "caption", "alt", "exif", "takenAt")
+private fun JsonObject.asDumpPhoto(): JsonObject = PHOTO_FIELDS.fold(StoryDoc.dumpPhoto(str("imageId") ?: "", null, null)) { p, k -> p.with(k, this[k]) }
+private fun JsonObject.asPhotoBlock(): JsonObject = PHOTO_FIELDS.fold(StoryDoc.photoBlock(str("imageId") ?: "")) { b, k -> b.with(k, this[k]) }
+
+/** One photo in a story: a block of its own, or the [at]th in a pile. */
+data class PhotoRef(val block: String, val at: Int? = null)
+
+fun JsonObject.photo(ref: PhotoRef): JsonObject? =
+	blocks.firstOrNull { it.str("id") == ref.block }?.let { b -> if (ref.at == null) b else b.objs("photos").getOrNull(ref.at) }
+
+fun JsonObject.updatePhoto(ref: PhotoRef, f: (JsonObject) -> JsonObject): JsonObject =
+	if (ref.at == null) updateBlock(ref.block, f) else updateDumpPhoto(ref.block, ref.at, f)
+
+/**
+ * Update the photo that was [img] when its page was opened. Its place in the
+ * pile may have changed since, or its name (once it is uploaded); if it has
+ * gone, nothing is written on the one that took its place.
+ */
+fun JsonObject.updatePhoto(ref: PhotoRef, img: String?, f: (JsonObject) -> JsonObject): JsonObject {
+	val now = photo(ref)?.str("imageId")
+	if (now == img) return updatePhoto(ref, f)
+	blocks.firstOrNull { it.str("id") == ref.block }?.objs("photos")?.indexOfFirst { it.str("imageId") == img }?.takeIf { it >= 0 }?.let { return updatePhoto(PhotoRef(ref.block, it), f) }
+	return if (PendingMedia.isPlaceholder(img) && now != null && !PendingMedia.isPlaceholder(now)) updatePhoto(ref, f) else this
+}
+
+/** Every photo with nothing said about it for someone who can't see it. */
+fun JsonObject.undescribed(): List<PhotoRef> = blocks.flatMap { b ->
+	val id = b.str("id") ?: return@flatMap emptyList()
+	when (b.str("type")) {
+		"photo" -> if (b.str("alt").isNullOrBlank()) listOf(PhotoRef(id)) else emptyList()
+		"dump" -> b.objs("photos").mapIndexedNotNull { i, p -> if (p.str("alt").isNullOrBlank()) PhotoRef(id, i) else null }
+		else -> emptyList()
+	}
+}
+
+/** Move a photo inside its pile. */
+fun JsonObject.moveDumpPhoto(blockId: String, from: Int, to: Int): JsonObject = updateBlock(blockId) { d ->
+	val list = d.objs("photos").toMutableList()
+	if (from !in list.indices) d else { val p = list.removeAt(from); list.add(to.coerceIn(0, list.size), p); d.with("photos", JsonArray(list)) }
+}
+
+/** Put a pile in a new order, given as the old positions. Ignored if the pile has changed size since. */
+fun JsonObject.sortDump(blockId: String, order: List<Int>): JsonObject = updateBlock(blockId) { d ->
+	val list = d.objs("photos")
+	if (order.sorted() != list.indices.toList()) d else d.with("photos", JsonArray(order.map { list[it] }))
+}
+
+/** Put the blocks in the order of [ids]. Any not named keep their order, after them. */
+fun JsonObject.sortBlocks(ids: List<String>): JsonObject {
+	val rank = ids.withIndex().associate { (i, id) -> id to i }
+	return withBlocks(blocks.sortedBy { rank[it.str("id")] ?: Int.MAX_VALUE })
+}
+
+/** Oldest first, by when each was taken. Photos that don't say keep their order, at the end. */
+fun JsonObject.sortDumpByTime(blockId: String): JsonObject = updateBlock(blockId) { d ->
+	d.with("photos", JsonArray(d.objs("photos").sortedWith(compareBy(nullsLast()) { it.str("takenAt") })))
 }
 
 /**
@@ -210,6 +351,19 @@ fun JsonObject.photoLocation(): Coords? {
 	}
 	return null
 }
+
+/** The photo that stands for the story when it has no cover. */
+fun JsonObject.firstPhoto(): String? = photoIds().firstOrNull()
+
+/** Every photo in the story, in order. */
+fun JsonObject.photoIds(): List<String> = blocks.flatMap { b ->
+	when (b.str("type")) {
+		"photo" -> listOf(b.str("imageId"))
+		"dump" -> b.objs("photos").map { it.str("imageId") }
+		"diptych" -> listOf(b.obj("left")?.str("imageId"), b.obj("right")?.str("imageId"))
+		else -> emptyList()
+	}
+}.filterNotNull().filter { it.isNotBlank() }
 
 /** Update one photo inside a dump block by index. */
 fun JsonObject.updateDumpPhoto(blockId: String, index: Int, f: (JsonObject) -> JsonObject): JsonObject =

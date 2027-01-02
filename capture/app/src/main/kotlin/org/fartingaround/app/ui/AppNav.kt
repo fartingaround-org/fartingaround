@@ -125,7 +125,7 @@ fun AppNav(openDraftId: String?, onOpenedDraft: () -> Unit) {
 	}
 
 	// The editor is a writing surface: it gets the whole screen and brings its
-	// own "← Stories" row, so the app's bars step aside while it is open.
+	// own way back, so the app's bars step aside while it is open.
 	val fullScreen = route == Routes.EDITOR || route == Routes.PREVIEW
 
 	Scaffold(
@@ -174,7 +174,8 @@ fun AppNav(openDraftId: String?, onOpenedDraft: () -> Unit) {
 				}
 			}
 		},
-		containerColor = MaterialTheme.colorScheme.background
+		// The writing page's bars are the desk's blue, and so is what shows behind the phone's own.
+		containerColor = if (route == Routes.EDITOR) LocalCaptureColors.current.desk else MaterialTheme.colorScheme.background
 	) { padding ->
 		NavHost(
 			nav,
