@@ -16,7 +16,7 @@
  *
  * `createdAt`/`updatedAt` in the body are ignored; the server owns them.
  */
-import { getStory, putStory, deleteStory, StoryConflict } from '#lib/server/stories.js';
+import { getStory, putStory, deleteStory, StoryConflict, StoryGone } from '#lib/server/stories.js';
 import { deleteStoryMedia } from '#lib/server/story-media.js';
 import { normalizeStory } from '#lib/server/story-validate.js';
 import { corsHeaders, fail, isAuthor, isSlug, preflight, readJson, reply } from '#lib/server/api-v1.js';
@@ -60,6 +60,7 @@ export const PUT = async ({ request, locals, params, url }) => {
 		return reply(request, { story }, existing ? 200 : 201, { etag: `"${story.updatedAt}"` });
 	} catch (e) {
 		if (e instanceof StoryConflict) return fail(request, 409, 'conflict', { current: e.current });
+		if (e instanceof StoryGone) return fail(request, 404, 'story_not_found', { slug: params.slug });
 		throw e;
 	}
 };

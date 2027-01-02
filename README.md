@@ -106,7 +106,9 @@ container does.
 3. Editor opens. Add blocks in any order: text, photos, diptychs, etc. Drag
    files onto a photo slot to upload — it's stored on the server and the
    image ID is stored in the story.
-4. Toggle **Draft** off when ready. Save (⌘S works).
+4. A draft saves itself as you write. When it's ready, choose **Private** or
+   **Public** and post it. Changes to a story that's already posted wait for
+   the Save button (⌘S works).
 5. The story is live at `/stories/<slug>`.
 
 ## Project layout
