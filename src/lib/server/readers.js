@@ -135,6 +135,12 @@ export async function listContacts(db) {
 	}));
 }
 
+/** How many people can read members' stories. @param {Db} db */
+export async function countMembers(db) {
+	const r = await db.get("SELECT COUNT(*) AS n FROM contacts WHERE role = 'member' AND status <> 'banned'");
+	return Number(r?.n ?? 0);
+}
+
 // ── Links ───────────────────────────────────────────────────────────────────
 
 /**

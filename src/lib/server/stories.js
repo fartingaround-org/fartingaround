@@ -9,6 +9,9 @@ import { canReadStory, resolveVisibility } from '../story-access.js';
 import { publicCoords, publicLocation } from '../location-privacy.js';
 import { buildMediaIndex } from '../media-access.js';
 import { storyLabel } from '../story-label.js';
+import { toSlug } from '../slug.js';
+
+export { toSlug };
 
 /**
  * Which files are public, derived from the stories (see lib/media-access.js).
@@ -108,13 +111,14 @@ export class StoryGone extends Error {
  * @param {import('./db.js').Db} db
  * @param {import('#lib/types.js').Story} story
  * @param {string} [ifRowUpdatedAt]
+ * @param {string} [from] the address it has now, when this save moves it (only with `ifRowUpdatedAt`)
  */
-export async function writeStoryRow(db, story, ifRowUpdatedAt) {
+export async function writeStoryRow(db, story, ifRowUpdatedAt, from = story.slug) {
 	const values = [story.date || '', story.draft ? 1 : 0, story.updatedAt, JSON.stringify(story)];
 	if (ifRowUpdatedAt !== undefined) {
 		const { changes } = await db.run(
-			'UPDATE stories SET date = ?, draft = ?, updated_at = ?, doc = ? WHERE slug = ? AND updated_at = ?',
-			[...values, story.slug, ifRowUpdatedAt]
+			'UPDATE stories SET date = ?, draft = ?, updated_at = ?, doc = ?, slug = ? WHERE slug = ? AND updated_at = ?',
+			[...values, story.slug, from, ifRowUpdatedAt]
 		);
 		return changes > 0;
 	}
@@ -139,8 +143,11 @@ export async function writeStoryRow(db, story, ifRowUpdatedAt) {
  * Pass `mustExist` when saving an open story: if it has been deleted
  * meanwhile, a StoryGone is thrown instead of bringing it back.
  *
+ * Pass `moveTo`, a free address, to give an existing story that address in the
+ * same write. Only for one nobody can have a link to yet (lib/slug.js).
+ *
  * @param {import('#lib/types.js').Story} story
- * @param {{ ifUpdatedAt?: string, mustExist?: boolean }} [opts]
+ * @param {{ ifUpdatedAt?: string, mustExist?: boolean, moveTo?: string }} [opts]
  */
 export async function putStory(story, opts = {}) {
 	const db = await getDb();
@@ -169,8 +176,10 @@ export async function putStory(story, opts = {}) {
 	else delete toSave.visibility;
 	// Conditional saves also hold the row to what was just read, whatever its
 	// document says (imported rows can carry a different time in the two).
-	const held = row && opts.ifUpdatedAt !== undefined ? String(row.updated_at) : undefined;
-	if (!(await writeStoryRow(db, toSave, held))) {
+	const moving = row && opts.moveTo;
+	const held = row && (moving || opts.ifUpdatedAt !== undefined) ? String(row.updated_at) : undefined;
+	if (moving) toSave.slug = moving;
+	if (!(await writeStoryRow(db, toSave, held, story.slug))) {
 		const current = await getStory(story.slug);
 		throw current ? new StoryConflict(current) : new StoryGone(story.slug);
 	}
@@ -221,20 +230,6 @@ export function summarizeStory(s) {
 		blockCount: (s.blocks || []).length
 	};
 }
-
-/**
- * @param {string} input
- */
-export function toSlug(input) {
-	return input
-		.toLowerCase()
-		.normalize('NFD')
-		.replace(/[̀-ͯ]/g, '')
-		.replace(/[^a-z0-9-]+/g, '-')
-		.replace(/^-+|-+$/g, '')
-		.slice(0, 80);
-}
-
 
 /**
  * The sky snapshot a visitor may be sent. The moon is the same for everyone,

@@ -220,3 +220,31 @@ export async function recentComments(db, limit = 100, ownerName = 'Author') {
 		createdAt: String(r.created_at)
 	}));
 }
+
+/** How many comments each story has, hidden ones left out. @param {Db} db @returns {Promise<Map<string, number>>} */
+export async function commentCounts(db) {
+	const rows = await db.all("SELECT story_slug, COUNT(*) AS n FROM comments WHERE status = 'visible' GROUP BY story_slug");
+	return new Map(rows.map((r) => [String(r.story_slug), Number(r.n)]));
+}
+
+/**
+ * How many readers' comments have arrived since the owner last looked at the
+ * list. Their own don't count, nor do ones taken back or hidden since.
+ * @param {Db} db
+ */
+export async function newComments(db) {
+	const seen = await db.get('SELECT value FROM site_settings WHERE key = ?', [SEEN]);
+	const r = await db.get("SELECT COUNT(*) AS n FROM comments WHERE by_owner = 0 AND status = 'visible' AND created_at > ?", [seen ? String(seen.value) : '']);
+	return Number(r?.n ?? 0);
+}
+
+/** The owner has the list in front of them. @param {Db} db @param {string} [latest] the newest comment it shows */
+export async function markCommentsSeen(db, latest) {
+	if (!latest) return;
+	await db.run(
+		`INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE site_settings.value < excluded.value`,
+		[SEEN, latest, nowIso()]
+	);
+}
+const SEEN = 'comments.seen_until';

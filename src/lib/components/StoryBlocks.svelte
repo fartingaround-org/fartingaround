@@ -20,11 +20,15 @@
 	 *
 	 * `note` marks a story with no title: its photos are shown whole (not cropped
 	 * to a frame) and sized to fit the screen, since the photo is the post.
-	 * @type {{ blocks: import('#lib/types.js').Block[], slug?: string, note?: boolean }}
+	 *
+	 * `media` is for the author reading back a story that isn't saved yet: where to
+	 * play a recording or film from, given its key. Readers' pages leave it out.
+	 * @type {{ blocks: import('#lib/types.js').Block[], slug?: string, note?: boolean, media?: string }}
 	 */
-	let { blocks = [], slug = undefined, note = false } = $props();
+	let { blocks = [], slug = undefined, note = false, media = undefined } = $props();
 	setContext('story-slug', () => slug);
 	setContext('story-note', () => note);
+	setContext('story-media', (/** @type {string | undefined} */ key) => (media && key ? `${media}/${key}` : undefined));
 </script>
 
 <div class="prose-story">

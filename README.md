@@ -138,8 +138,10 @@ src/
       blocks/
         BlockText / BlockPhoto / BlockDiptych / BlockPull /
         BlockAside / BlockDivider
+      desk/           the author's side: stamps, sheets, icons, desk.css
+      write/          the writing page: blocks, photos, voice, film, arrange, post
       admin/
-        CoverPicker / PhotoSlot / BlockEditor
+        LocationPicker / Ask
   routes/
     +layout.svelte    header, footer, postmark
     +page.svelte      home (recent stories)
@@ -149,9 +151,9 @@ src/
     about/
     login/
     admin/
-      +layout.svelte  red ribbon shell, auth gate
-      +page.svelte    list of stories + new-story form
-      [slug]/+page.svelte   editor
+      +layout.svelte  the desk's header and tabs, auth gate
+      +page.svelte    the desk: start a story, drafts, what's out
+      [slug]/+page.svelte   the writing page
       api/upload/+server.js  POST → image store
       logout/+server.js
 db/migrations/        schema, applied at startup

@@ -1,4 +1,6 @@
 import { redirect } from '@sveltejs/kit';
+import { newComments } from '#lib/server/comments.js';
+import { getDb } from '#lib/server/db.js';
 
 /**
  * NOT the admin check. hooks.server.js is (lib/admin-guard.js): form actions
@@ -6,9 +8,9 @@ import { redirect } from '@sveltejs/kit';
  * second line for ordinary page views.
  */
 /** @type {import('./$types').LayoutServerLoad} */
-export const load = ({ locals, url }) => {
+export const load = async ({ locals, url }) => {
 	if (!locals.isAdmin) {
 		throw redirect(303, `/login?next=${encodeURIComponent(url.pathname)}`);
 	}
-	return {};
+	return { newComments: await newComments(await getDb()) };
 };

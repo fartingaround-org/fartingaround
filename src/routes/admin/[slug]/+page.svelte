@@ -1,68 +1,61 @@
 <script>
-	import { onDestroy, untrack } from 'svelte';
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { beforeNavigate, goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import Ask from '#lib/components/admin/Ask.svelte';
-	import CoverPicker from '#lib/components/admin/CoverPicker.svelte';
-	import BlockEditor from '#lib/components/admin/BlockEditor.svelte';
-	import StoryBlocks from '#lib/components/StoryBlocks.svelte';
-	import { blockId, photoLocation } from '#lib/blocks.js';
+	import Grow from '#lib/components/desk/Grow.svelte';
+	import Icon from '#lib/components/desk/Icon.svelte';
+	import Sheet from '#lib/components/desk/Sheet.svelte';
+	import Slip, { createSlip } from '#lib/components/desk/Slip.svelte';
+	import Arrange from '#lib/components/write/Arrange.svelte';
+	import Block from '#lib/components/write/Block.svelte';
+	import Details from '#lib/components/write/Details.svelte';
+	import FilePick from '#lib/components/write/FilePick.svelte';
+	import MoreSheet from '#lib/components/write/MoreSheet.svelte';
+	import PhotoSheet from '#lib/components/write/PhotoSheet.svelte';
+	import PileSheet from '#lib/components/write/PileSheet.svelte';
+	import Posted from '#lib/components/write/Posted.svelte';
+	import PostSheet from '#lib/components/write/PostSheet.svelte';
+	import Reading from '#lib/components/write/Reading.svelte';
+	import VoiceSheet from '#lib/components/write/VoiceSheet.svelte';
+	import { createEditor, newBlock } from '#lib/components/write/editor.svelte.js';
+	import { isBlankCard } from '#lib/blank-card.js';
+	import { photoLocation } from '#lib/blocks.js';
 	import { createAutosave } from '#lib/client/autosave.js';
-	import { listenForUploads } from '#lib/client/uploads.js';
+	import { isPhoto } from '#lib/client/uploads.svelte.js';
+	import { takeStart } from '#lib/client/start.js';
+	import { formatDateShort } from '#lib/format.js';
+	import { addressOnPosting } from '#lib/slug.js';
 	import { contentOf } from '#lib/story-save.js';
-	import { parseCoordsInput } from '#lib/coords.js';
 
-	/** @type {{ data: { story: import('#lib/types.js').Story, defaultVisibility: 'public' | 'private' }, form?: any }} */
-	let { data, form } = $props();
+	/**
+	 * @type {{ data: {
+	 *   story: import('#lib/types.js').Story, defaultVisibility: 'public' | 'private',
+	 *   precision: import('#lib/location-privacy.js').LocationPrecision, members: number, canListen: boolean
+	 * } }}
+	 */
+	let { data } = $props();
 
-	// Pending coords input — bound to the textbox in the frontmatter. We parse
-	// on every keystroke for live feedback but only commit on the Apply
-	// button so an in-progress paste doesn't mark the story dirty.
-	let coordsInput = $state('');
-	let coordsParsed = $derived(coordsInput.trim() ? parseCoordsInput(coordsInput) : null);
-	let coordsInputError = $derived(coordsInput.trim() && !coordsParsed);
-
-	function applyCoords() {
-		if (!coordsParsed) return;
-		story.coords = { lat: coordsParsed.lat, lon: coordsParsed.lon };
-		coordsInput = '';
-	}
-
-	function clearCoords() {
-		story.coords = undefined;
-	}
-
-	// Local mutable copy. We intentionally snapshot data.story once — saving
+	// Local mutable copy. We intentionally snapshot data.story once: saving
 	// stays within this page, so we don't need to react to data updates.
 	// svelte-ignore state_referenced_locally
 	let story = $state(structuredClone(data.story));
+	/** Its address. Changes at most once, when a draft that began as a date is first posted. */
+	// svelte-ignore state_referenced_locally
+	let slug = $state(data.story.slug);
 
-	// A photo in the story that knows where it was taken: offered as the story's
-	// location while the story has none. The place name is filled in only when
-	// the Location field is empty.
-	const photoPlace = $derived(story.coords ? null : photoLocation(story));
-	let namingPlace = $state(false);
-	async function usePhotoLocation() {
-		const at = photoPlace;
-		if (!at) return;
-		story.coords = { lat: at.lat, lon: at.lon };
-		if ((story.location || '').trim()) return;
-		namingPlace = true;
-		try {
-			const res = await fetch(`/admin/api/reverse-geocode?lat=${at.lat}&lon=${at.lon}`);
-			const name = res.ok ? (await res.json()).name : null;
-			if (name && !(story.location || '').trim()) story.location = name;
-		} catch {
-			// The coordinates are set; the name can be typed.
-		} finally {
-			namingPlace = false;
-		}
-	}
-	let preview = $state(false);
+	const slip = createSlip();
+	// svelte-ignore state_referenced_locally
+	const editor = createEditor({ story, slug: () => slug, offerUndo: (did, undo) => slip.show(did, undo), precision: data.precision, canListen: data.canListen });
+	const uploads = editor.uploads;
+
+	/** Writing it, putting it in order, reading it back, or just posted. @type {'write' | 'arrange' | 'read' | 'posted'} */
+	let view = $state('write');
 	let error = $state('');
 
 	// ── What is saved ────────────────────────────────────────────────────────
 	// A draft saves itself while it's being written. A story that has been
-	// posted doesn't: its changes wait for the Save button, so half a sentence
+	// posted doesn't: its changes wait for the Update button, so half a sentence
 	// never goes live. Who can see a story only ever changes with a button.
 
 	/** The story's content as it would be sent. */
@@ -79,15 +72,17 @@
 	let baseUpdatedAt = data.story.updatedAt;
 
 	let savedAt = $state('');
-	/** The Save or Post button's own request is on its way. */
+	/** The Post button's own request is on its way. */
 	let sending = $state(false);
 	let phase = $state(/** @type {import('#lib/client/autosave.js').Phase} */ ('saved'));
 	let online = $state(true);
-	/** Somebody else's version, when ours couldn't be saved over it. @type {{ updatedAt: string, draft: boolean, visibility: 'public' | 'private', pressed: boolean } | null} */
+	/** @typedef {'public' | 'private' | 'draft'} Audience */
+	/** Somebody else's version, when ours couldn't be saved over it. @type {{ updatedAt: string, draft: boolean, visibility: 'public' | 'private', to: Audience | null } | null} */
 	let conflict = $state(null);
-	/** Uploads still on their way. */
-	let uploads = $state(0);
-	listenForUploads((change) => (uploads += change));
+	/** Stamped, and waiting for its files to finish going up. @type {'public' | 'private' | null} */
+	let queued = $state(null);
+	/** What the last Post button did, for the page that says so. @type {{ to: 'public' | 'private', again: boolean }} */
+	let went = $state({ to: 'public', again: false });
 
 	const autosave = createAutosave({
 		read: () => content,
@@ -106,164 +101,41 @@
 		return s.visibility === 'private' ? 'private' : 'public';
 	}
 
-	let contentUnsaved = $derived(content !== savedContent);
-	let audienceChanged = $derived(
-		stored.draft !== !!story.draft || (!story.draft && stored.visibility !== visibilityNow(story))
-	);
-	let dirty = $derived(contentUnsaved || audienceChanged);
-	/** Work that leaving would lose. An audience picked for a draft but not posted isn't. */
-	let atRisk = $derived(stored.draft ? contentUnsaved : dirty);
+	let unsaved = $derived(content !== savedContent);
+	/** Posted, and readers don't have the latest. */
+	let changed = $derived(!stored.draft && unsaved);
+	const jobs = $derived(uploads.jobs);
+	const failed = $derived(jobs.filter((j) => j.state === 'failed').length);
+	/** How far the files have got, all together. */
+	const part = $derived(jobs.length ? jobs.reduce((sum, j) => sum + j.part, 0) / jobs.length : 0);
+	const empty = $derived(!story.title?.trim() && !story.blocks.some((b) => b.type !== 'text' || b.body.trim()));
 
-	const TROUBLE = 'Not saved yet. Trying again…';
-	const OFFLINE = "You're offline. Not saved yet, so keep this tab open.";
-	/** The one line that says where things stand. */
-	let saveLine = $derived.by(() => {
-		if (sending) return stored.draft ? 'Posting…' : 'Saving…';
-		if (stored.draft) {
-			if (phase === 'retrying') return online ? TROUBLE : OFFLINE;
-			if (phase === 'paused') return 'Not saved';
-			if (phase !== 'saved' || contentUnsaved) return 'Saving…';
-			return savedAt ? `Draft saved ${savedAt}` : 'Draft. Saves as you write.';
-		}
-		if (dirty) return 'Unsaved changes';
-		return savedAt ? `Saved ${savedAt}` : 'All changes saved';
+	/** @param {number} n */
+	const files = (n) => (n === 1 ? 'one file' : `${n} files`);
+	/** The one line that says whether the work is safe. @type {{ text: string, bad?: boolean, ok?: boolean, act?: () => void }} */
+	let line = $derived.by(() => {
+		if (failed) return { bad: true, text: `${failed === 1 ? 'One file' : `${failed} files`} didn’t go up. Try again`, act: () => uploads.retry() };
+		if (sending) return { text: stored.draft ? 'Posting' : 'Saving' };
+		if (stored.draft && phase === 'retrying') return { bad: true, text: online ? 'Not saved yet. Trying again' : 'You’re offline. Not saved yet, so keep this page open' };
+		if (stored.draft && phase === 'paused') return { bad: true, text: 'Not saved' };
+		if (!online) return { bad: true, text: 'You’re offline' };
+		if (jobs.length) return { text: `Sending ${files(jobs.length)}` };
+		if (stored.draft && (phase !== 'saved' || unsaved)) return { text: 'Saving' };
+		if (changed) return { bad: true, text: 'Changed, not posted yet' };
+		return { ok: true, text: stored.draft ? (savedAt ? `Saved ${savedAt}` : 'Saves as you write') : 'Readers have the latest' };
 	});
-	let saveTrouble = $derived(stored.draft ? !sending && (phase === 'retrying' || phase === 'paused') : dirty && !sending);
-
-	// Tags are typed as one comma-separated line; the story keeps them as a list.
-	// svelte-ignore state_referenced_locally
-	let tagsInput = $state((data.story.tags || []).join(', '));
-	function applyTags() {
-		const seen = new Set();
-		story.tags = tagsInput
-			.split(',')
-			.map((t) => t.trim())
-			.filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
-	}
-
-	// One control for who can see the story. Draft leaves the visibility it
-	// already has alone; Private and Public both publish.
-	let status = $derived(story.draft ? 'draft' : story.visibility === 'private' ? 'private' : 'public');
-	/** @param {'draft' | 'private' | 'public'} next */
-	function setStatus(next) {
-		if (next === 'draft') {
-			story.draft = true;
-			// Trying Public and thinking better of it leaves no trace.
-			story.visibility = stored.visibility;
-		} else {
-			story.draft = false;
-			story.visibility = next;
-		}
-	}
-	// True while an unsaved change would put the story in public for the first time.
-	let goingPublic = $derived(status === 'public' && (stored.draft || stored.visibility === 'private'));
 
 	// The date box empties while a date is being typed. The server keeps the
 	// last good one; leaving the box empty puts that back here too.
 	// svelte-ignore state_referenced_locally
-	let lastDate = data.story.date;
+	let lastDate = $state(data.story.date);
 	$effect(() => {
 		if (story.date) lastDate = story.date;
 	});
 
-	// ── Undo ─────────────────────────────────────────────────────────────────
-	// Removing something just happens, and can be taken back. Nothing removed
-	// from a story deletes its file, so there is always something to put back.
-	/** @type {{ did: string, undo: () => void } | null} */
-	let undoable = $state.raw(null);
-	/** @type {ReturnType<typeof setTimeout> | undefined} */
-	let undoTimer;
-	const UNDO_MS = 20_000;
-	/** @param {string} did @param {() => void} undo */
-	function offerUndo(did, undo) {
-		undoable = { did, undo };
-		undoSoonGone();
-	}
-	function undoSoonGone() {
-		clearTimeout(undoTimer);
-		undoTimer = setTimeout(() => (undoable = null), UNDO_MS);
-	}
-	function closeUndo() {
-		clearTimeout(undoTimer);
-		undoable = null;
-	}
-	function takeBack() {
-		const last = undoable;
-		closeUndo();
-		last?.undo();
-	}
-	onDestroy(() => clearTimeout(undoTimer));
-
-	/** @param {import('#lib/types.js').Block['type']} type */
-	function addBlock(type) {
-		const id = blockId();
-		const newBlock = (() => {
-			switch (type) {
-				case 'text': return { type, id, body: '' };
-				case 'photo': return { type, id, imageId: '', caption: '', alt: '', size: 'inline', aspect: '4/5' };
-				case 'diptych': return { type, id, left: { imageId: '' }, right: { imageId: '' }, caption: '', aspect: '4/5' };
-				case 'dump': return { type, id, photos: [], caption: '', size: 'wide', rowSize: 'm', slideshowSeconds: 5 };
-				case 'pull': return { type, id, body: '' };
-				case 'aside': return { type, id, body: '', label: '' };
-				case 'divider': return { type, id, place: '', date: '' };
-				case 'heading': return { type, id, body: '' };
-				case 'code': return { type, id, body: '', caption: '' };
-			}
-		})();
-		story.blocks = [...story.blocks, /** @type {any} */ (newBlock)];
-	}
-
-	function updateBlock(/** @type {number} */ i, /** @type {any} */ block) {
-		story.blocks = story.blocks.map((b, idx) => (idx === i ? block : b));
-	}
-
-	function removeBlock(/** @type {number} */ i) {
-		const gone = story.blocks[i];
-		story.blocks = story.blocks.filter((_, idx) => idx !== i);
-		offerUndo('Block removed', () => {
-			story.blocks = story.blocks.toSpliced(i, 0, gone);
-		});
-	}
-
-	/** An Undo for something done inside a block. @param {string} id @param {string} did @param {(now: any) => any} undo */
-	function offerBlockUndo(id, did, undo) {
-		offerUndo(did, () => {
-			story.blocks = story.blocks.map((b) => (b.id === id ? undo(b) : b));
-		});
-	}
-
-	function moveBlock(/** @type {number} */ i, /** @type {-1 | 1} */ dir) {
-		const j = i + dir;
-		if (j < 0 || j >= story.blocks.length) return;
-		const arr = [...story.blocks];
-		[arr[i], arr[j]] = [arr[j], arr[i]];
-		story.blocks = arr;
-	}
-
 	// ── Saving ───────────────────────────────────────────────────────────────
 	/** @type {Ask | undefined} */
 	let asker = $state();
-
-	/**
-	 * Going public can't be fully undone: once photos have been fetched or
-	 * cached, making the story private later doesn't recall those copies.
-	 * Ask before a private story becomes public, and before any public
-	 * publish on a site whose new stories default to private.
-	 */
-	async function okToGoPublic() {
-		const wasPublic = !stored.draft && stored.visibility !== 'private';
-		const willBePublic = !story.draft && story.visibility !== 'private';
-		if (wasPublic || !willBePublic) return true;
-		if (stored.visibility !== 'private' && data.defaultVisibility !== 'private') return true;
-		return !!(await asker?.ask({
-			title: 'Post this story publicly?',
-			body:
-				'Anyone will be able to read it and see its photos. If you make it private again later, ' +
-				'copies that were already fetched or cached can stay reachable for a while to anyone who has their exact address.',
-			yes: 'Post publicly',
-			no: 'Not yet'
-		}));
-	}
 
 	/**
 	 * @typedef {{ ok: true }
@@ -277,7 +149,7 @@
 		const json = JSON.stringify({ ...body, baseUpdatedAt });
 		let res;
 		try {
-			res = await fetch(`/admin/${data.story.slug}/save`, {
+			res = await fetch(`/admin/${slug}/save`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: json,
@@ -292,15 +164,19 @@
 		const answer = await res.json().catch(() => null);
 		if (res.ok && answer?.ok) {
 			if (answer.updatedAt) baseUpdatedAt = answer.updatedAt;
+			if (answer.slug && answer.slug !== slug) {
+				slug = answer.slug;
+				replaceState(`/admin/${slug}`, page.state);
+			}
 			savedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 			return { ok: true };
 		}
 		if (res.status === 409 && answer?.current) return { ok: false, why: 'conflict', current: answer.current };
 		if (res.status === 401) {
-			return { ok: false, why: 'refused', message: "You've been signed out, so this isn't saved. Sign in again in another tab, then come back and try again." };
+			return { ok: false, why: 'refused', message: 'You’ve been signed out, so this isn’t saved. Sign in again in another tab, then come back and try again.' };
 		}
 		if (res.status === 404) {
-			return { ok: false, why: 'refused', message: "This story was deleted somewhere else, so it can't be saved. Copy anything you want to keep." };
+			return { ok: false, why: 'refused', message: 'This story was thrown away somewhere else, so it can’t be saved. Copy anything you want to keep.' };
 		}
 		// Anything else in the 400s will be refused the same way next time.
 		if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -309,9 +185,11 @@
 		return { ok: false, why: 'unreachable' };
 	}
 
-	/** @param {import('#lib/types.js').Story} current @param {boolean} pressed */
-	function noteConflict(current, pressed) {
-		conflict = { updatedAt: current.updatedAt, draft: !!current.draft, visibility: visibilityNow(current), pressed };
+	/** @param {import('#lib/types.js').Story} current @param {Audience | null} to what the author was doing, if it was a button */
+	function noteConflict(current, to) {
+		conflict = { updatedAt: current.updatedAt, draft: !!current.draft, visibility: visibilityNow(current), to };
+		queued = null;
+		view = 'write';
 	}
 
 	/** What the autosave calls. @param {string} doc */
@@ -322,50 +200,54 @@
 			error = '';
 			return { ok: /** @type {const} */ (true) };
 		}
-		if (sent.why === 'conflict') noteConflict(sent.current, false);
+		if (sent.why === 'conflict') noteConflict(sent.current, null);
 		if (sent.why === 'refused') error = sent.message;
 		return { ok: /** @type {const} */ (false), retry: sent.why === 'unreachable' };
 	}
 
-	/** The button: post a draft, or save a story that has been posted. */
-	async function save() {
-		if (sending || conflict) return;
-		if (stored.draft && story.draft) {
+	/**
+	 * The button: who gets the story. Posts a draft, updates a posted story, or
+	 * takes one back. Resolves to whether it worked.
+	 * @param {Audience} to
+	 */
+	async function post(to) {
+		if (sending || conflict) return false;
+		const wasDraft = stored.draft;
+		if (wasDraft && to === 'draft') {
 			await autosave.flush(); // nothing to post, just the draft's own content
-			return;
+			return true;
 		}
-		if (!(await okToGoPublic())) return;
 		sending = true;
 		error = '';
-		const wasDraft = stored.draft;
 		let held = false; // whether the autosave was paused here
 		try {
 			if (wasDraft) {
 				// Everything written goes up as a draft first. What is posted is
-				// exactly that; words typed after the button wait for Save.
+				// exactly that; words typed after the button wait for Update.
 				if (!(await autosave.flush())) {
-					if (!conflict && !error) error = "Not posted: the server can't be reached. Your draft is still here; try again in a moment.";
-					return;
+					if (!conflict && !error) error = 'Not posted: the server can’t be reached. Your draft is still here. Try again in a moment.';
+					return false;
 				}
 				await autosave.pause();
 				held = true;
 			}
 			const doc = wasDraft ? savedContent : content;
-			const audience = { draft: !!story.draft, visibility: visibilityNow(story) };
+			const audience = { draft: to === 'draft', visibility: to === 'draft' ? stored.visibility : to };
 			const sent = await send({ ...JSON.parse(doc), ...audience });
 			if (sent.ok) {
 				savedContent = doc;
 				stored = audience;
-			} else if (sent.why === 'conflict') {
-				noteConflict(sent.current, true);
+				return true;
+			}
+			if (sent.why === 'conflict') {
+				noteConflict(sent.current, to);
 			} else {
 				error =
-					sent.why === 'refused'
-						? sent.message
-						: wasDraft
-							? "No answer from the server, so this may not be posted yet. Press Post again in a moment."
-							: "Not saved: the server can't be reached. Your changes are still here; try again in a moment.";
+					sent.why === 'refused' ? sent.message
+					: wasDraft ? 'No answer from the server, so this may not be posted yet. Press Post again in a moment.'
+					: 'Not saved: the server can’t be reached. Your changes are still here. Try again in a moment.';
 			}
+			return false;
 		} finally {
 			sending = false;
 			if (stored.draft && !conflict) {
@@ -375,30 +257,78 @@
 		}
 	}
 
+	/** A stamp was chosen in the sheet. @param {Audience} to */
+	async function stamp(to) {
+		const was = !stored.draft;
+		if (to === 'draft') {
+			queued = null;
+			if (was) takeBack('It’s back on your desk.');
+			else await autosave.flush();
+			return;
+		}
+		if (was && !changed && !jobs.length && to === stored.visibility) return; // as it was
+		went = { to, again: was };
+		if (jobs.length) {
+			queued = to;
+			uploads.retry();
+			view = 'posted';
+			return;
+		}
+		if (await post(to)) view = 'posted';
+	}
+	// A stamped story goes the moment its last file is up.
+	$effect(() => {
+		if (!queued || jobs.length || editor.waiting.size) return;
+		const to = queued;
+		untrack(async () => {
+			queued = null;
+			if (!(await post(to))) view = 'write';
+		});
+	});
+
+	/** Off the site, back to a draft. @param {string} say */
+	async function takeBack(say) {
+		if (queued) {
+			queued = null;
+			view = 'write';
+			slip.show('Not posted. It’s still a draft.');
+			return;
+		}
+		if (await post('draft')) {
+			view = 'write';
+			slip.show(say);
+		} else if (!conflict) view = 'write';
+	}
+
+	/** Back to what readers have. */
+	function putBack() {
+		const mine = $state.snapshot(contentOf(story));
+		use(JSON.parse(savedContent));
+		editor.undoable('Back to what readers see', () => use(mine));
+	}
+	/** @param {any} doc */
+	function use(doc) {
+		Object.assign(story, doc, { coords: doc.coords ?? undefined });
+	}
+
 	/** Try again after the server refused a draft. */
 	function tryAgain() {
 		error = '';
 		if (stored.draft) autosave.resume();
-		else save();
 	}
 
 	/** The story was saved elsewhere too, and this version should win. */
 	function keepMine() {
 		if (!conflict) return;
-		const { pressed, ...theirs } = conflict;
+		const { to, ...theirs } = conflict;
 		baseUpdatedAt = theirs.updatedAt;
 		stored = { draft: theirs.draft, visibility: theirs.visibility };
 		savedContent = ''; // not known; certainly not ours
 		conflict = null;
-		if (stored.draft) {
-			autosave.resume(savedContent);
-		} else if (!pressed) {
-			// It was a draft here and has been posted since. Ours now waits for
-			// the Save button like any posted story's changes.
-			story.draft = false;
-			story.visibility = stored.visibility;
-		}
-		if (pressed) save();
+		// It was a draft here and has been posted since: ours now waits for the
+		// Update button like any posted story's changes.
+		if (stored.draft) autosave.resume(savedContent);
+		if (to) stamp(to);
 	}
 
 	/** …or the other version should. */
@@ -409,39 +339,55 @@
 
 	// ── Leaving ──────────────────────────────────────────────────────────────
 	let leaving = false;
-	const UPLOADING = { title: 'Photos are still uploading', body: "Leaving now drops the ones that haven't finished.", yes: 'Leave anyway', no: 'Stay' };
+	/** Work that leaving would lose. */
+	let atRisk = $derived(unsaved);
 
 	// Links within the site don't reload the page, so the browser's own
 	// "leave this page?" never sees them.
 	beforeNavigate((navigation) => {
-		if (leaving || navigation.willUnload || (!atRisk && !uploads)) return;
+		if (leaving || navigation.willUnload) return;
+		// A card that was never written on goes back in the box, before the desk is looked at.
+		const blank = isBlankCard({ ...story, draft: stored.draft, publishedAt: data.story.publishedAt }) && !jobs.length && !conflict;
+		if (!atRisk && !jobs.length && !blank) return;
 		navigation.cancel();
-		leave(navigation);
+		leave(navigation, blank);
 	});
-	/** @param {import('$app/navigation').BeforeNavigate} navigation */
-	async function leave(navigation) {
-		if (uploads && !(await asker?.ask(UPLOADING))) return;
+	/** @param {import('$app/navigation').BeforeNavigate} navigation @param {boolean} blank */
+	async function leave(navigation, blank) {
+		if (jobs.length) {
+			const go = await asker?.ask({
+				title: queued ? 'It hasn’t gone out yet' : 'Files are still going up',
+				body: queued ? 'Leaving now drops the files that haven’t finished, and it won’t post itself.' : 'Leaving now drops the ones that haven’t finished.',
+				yes: 'Leave anyway',
+				no: 'Stay'
+			});
+			if (!go) return;
+		}
 		if (stored.draft ? !(await autosave.flush()) : atRisk) {
 			const go = await asker?.ask({
-				title: 'Leave without saving?',
+				title: stored.draft ? 'Leave without saving?' : 'Leave without posting your changes?',
 				body: stored.draft
-					? "The last changes to this draft haven't reached the server. If you leave now, they're lost."
-					: "This story has changes you haven't saved. If you leave now, they're lost.",
+					? 'The last changes to this draft haven’t reached the server. If you leave now, they’re lost.'
+					: 'Readers still have the old version, and your changes aren’t kept anywhere else yet. If you leave now, they’re lost.',
 				yes: 'Leave without saving',
 				no: 'Stay',
 				danger: true
 			});
 			if (!go) return;
 		}
+		if (blank) {
+			await autosave.pause();
+			await fetch(`/admin/${slug}/blank`, { method: 'DELETE', signal: AbortSignal.timeout(4000) }).catch(() => {});
+		}
 		leaving = true;
 		if (navigation.type === 'popstate' && navigation.delta) history.go(navigation.delta);
 		else if (navigation.to) await goto(navigation.to.url, { refreshAll: true }).finally(() => (leaving = false));
 	}
 
-	// Closing the tab, reloading, following a link to another site. The photos
-	// of a bulk upload are lost to the story if it goes before they're in it.
+	// Closing the tab, reloading, following a link to another site. Files still
+	// going up are lost to the story if it goes before they're in it.
 	function handleBeforeUnload(/** @type {BeforeUnloadEvent} */ e) {
-		if (leaving || (!atRisk && !uploads)) return;
+		if (leaving || (!atRisk && !jobs.length)) return;
 		if (stored.draft) autosave.flush();
 		e.preventDefault();
 	}
@@ -453,13 +399,11 @@
 
 	/** @type {HTMLFormElement | undefined} */
 	let deleteForm = $state();
-	async function deleteStory(/** @type {SubmitEvent} */ e) {
-		if (leaving) return;
-		e.preventDefault();
+	async function throwAway() {
 		const go = await asker?.ask({
-			title: 'Delete this story?',
-			body: "Every photo, recording and clip in it goes too. This can't be undone.",
-			yes: 'Delete story',
+			title: 'Throw this story away?',
+			body: 'Every photo, recording and film in it goes too. This can’t be undone.',
+			yes: 'Throw it away',
 			no: 'Keep it',
 			danger: true
 		});
@@ -469,573 +413,300 @@
 		deleteForm?.requestSubmit();
 	}
 
+	// ── Getting about ────────────────────────────────────────────────────────
+
+	/** @param {'write' | 'arrange' | 'read'} to */
+	function show(to) {
+		if (to === 'read' && stored.draft) autosave.flush();
+		view = to;
+		scrollTo(0, 0);
+	}
+
 	function handleKeydown(/** @type {KeyboardEvent} */ e) {
-		if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+		const command = e.metaKey || e.ctrlKey;
+		if (command && e.key === 's') {
 			e.preventDefault();
-			// On a draft this never posts, whatever is picked: only the button does.
+			// This never posts: only the button does. On a posted story it opens the sheet.
 			if (stored.draft) autosave.flush();
-			else if (dirty) save();
+			else if (changed && !editor.sheet) editor.open('post');
+		} else if (command && e.key === 'Enter' && view === 'write' && !editor.sheet && !empty) {
+			e.preventDefault();
+			editor.open('post');
+		} else if (e.key === 'Escape' && !e.defaultPrevented && !editor.sheet && (view === 'read' || view === 'arrange')) {
+			show('write');
 		}
 	}
+
+	// Anything dropped on the page lands where the next thing would.
+	const hasFiles = (/** @type {DragEvent} */ e) => !!e.dataTransfer?.types.includes('Files');
+	let over = $state(false);
+	/** @param {Iterable<File>} list */
+	function take(list) {
+		const all = [...list];
+		editor.addPhotos(all);
+		for (const f of all) {
+			if (isPhoto(f)) continue;
+			if (f.type.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(f.name)) editor.addFilm(f);
+			else if (f.type.startsWith('audio/') || /\.(m4a|mp3|ogg|opus|wav)$/i.test(f.name)) editor.addVoice(f, undefined, f.name);
+			else slip.show(`${f.name} isn’t something a story can hold.`);
+		}
+	}
+	/** Pictures on the clipboard go in the story; words go wherever the cursor is, as always. @param {ClipboardEvent} e */
+	function handlePaste(e) {
+		const pasted = [...(e.clipboardData?.files ?? [])].filter(isPhoto);
+		if (!pasted.length || view !== 'write' || editor.sheet) return;
+		e.preventDefault();
+		editor.addPhotos(pasted);
+	}
+
+	// Photos dropped on the desk, or a button pressed there, come along to here.
+	onMount(() => {
+		online = navigator.onLine;
+		const start = takeStart(slug);
+		if (start?.files?.length) take(start.files);
+		if (start?.open) editor.open(start.open);
+		else if (start) editor.show(story.blocks[0]?.id ?? '');
+	});
+
+	function intoStory() {
+		if (!story.blocks.length) editor.insert([newBlock('text')], 'write');
+		else editor.show(story.blocks[0].id);
+	}
+
+	const photoPlace = $derived(story.coords ? null : photoLocation(story));
+	let keepPlaceQuiet = $state(false);
+	const address = $derived(`/stories/${addressOnPosting({ ...data.story, slug, draft: stored.draft }, { title: story.title, draft: false }) || slug}`);
+	const readingLine = $derived(
+		stored.draft ? 'How it will read. Nobody else can see it yet.'
+		: changed ? 'With your changes. Readers still have the old one.'
+		: `This is what ${stored.visibility === 'public' ? 'everyone' : 'your members'} can see.`
+	);
 </script>
 
 <svelte:window
 	onkeydown={handleKeydown}
 	onbeforeunload={handleBeforeUnload}
+	onpaste={handlePaste}
 	onoffline={() => (online = false)}
-	ononline={() => { online = true; autosave.retryNow(); }}
+	ononline={() => { online = true; autosave.retryNow(); uploads.online(); }}
 />
 <svelte:document onvisibilitychange={handleVisibility} />
 
-<svelte:head><title>Editing {story.title || 'a story'} — Admin</title></svelte:head>
+<svelte:head><title>{story.title?.trim() || 'A story'} · {page.data.site.name}</title></svelte:head>
 
-{#snippet addButtons()}
-	<button type="button" onclick={() => addBlock('text')}>¶ Text</button>
-	<button type="button" onclick={() => addBlock('photo')}>📷 Photo</button>
-	<button type="button" onclick={() => addBlock('diptych')}>▢▢ Diptych</button>
-	<button type="button" onclick={() => addBlock('dump')}>▦▦ Photo dump</button>
-	<button type="button" onclick={() => addBlock('pull')}>" Pull-quote</button>
-	<button type="button" onclick={() => addBlock('aside')}>✎ Aside</button>
-	<button type="button" onclick={() => addBlock('heading')}>H Heading</button>
-	<button type="button" onclick={() => addBlock('code')}>&lt;/&gt; Code</button>
-	<button type="button" onclick={() => addBlock('divider')}>◯ Divider</button>
-{/snippet}
-
-<div class="editor">
-	<!-- Stays in view however long the story is, so Save is never a scroll away. -->
-	<div class="bar">
-		<a href="/admin" class="back">← all stories</a>
-		<span class="state" class:unsaved={saveTrouble}>{saveLine}</span>
-		<div class="bar-actions">
-			<a class="btn ghost" href={`/stories/${data.story.slug}`} target="_blank" rel="noopener" onpointerdown={() => { if (stored.draft) autosave.flush(); }}>{stored.draft ? 'View draft' : 'View'} ↗</a>
-			<button type="button" class="btn ghost" onclick={() => (preview = !preview)}>{preview ? 'Edit' : 'Preview'}</button>
-			<!-- A draft has nothing to press until it is to be posted. -->
-			{#if !stored.draft}
-				<button type="button" class="btn primary" disabled={!dirty || sending || !!conflict} onclick={() => save()}>
-					{sending ? 'Saving…' : 'Save'}
-				</button>
-			{:else if status !== 'draft'}
-				<button type="button" class="btn primary" disabled={sending || !!conflict} onclick={() => save()}>
-					{sending ? 'Posting…' : status === 'private' ? 'Post to members' : 'Post publicly'}
-				</button>
+{#if view === 'posted'}
+	<Posted
+		story={{ ...story, ...contentOf(story), coords: story.coords }} to={went.to} again={went.again} {address}
+		left={queued || sending ? Math.max(1, jobs.length) : 0} {failed}
+		onretry={() => uploads.retry()} onback={() => takeBack('Taken back. Nobody new can see it.')} onwrite={() => show('write')}
+	/>
+{:else}
+	<header class="bar">
+		{#if view === 'read'}
+			<button type="button" class="d-icon" aria-label="Back to writing" onclick={() => show('write')}><Icon n="back" /></button>
+			<p class="state"><span>{readingLine}</span></p>
+			<button type="button" class="d-btn" onclick={() => show('write')}>Edit</button>
+		{:else}
+			<a class="d-icon" href="/admin" aria-label="Back to the desk"><Icon n="back" /></a>
+			{#if line.act}
+				<button type="button" class="state bad" onclick={line.act}><i></i><span>{line.text}</span></button>
+			{:else}
+				<p class="state" class:bad={line.bad} class:ok={line.ok}><i></i><span>{line.text}</span></p>
 			{/if}
-		</div>
-	</div>
-
+			<button type="button" class="d-btn" disabled={empty} onclick={() => show('read')}>Read it</button>
+		{/if}
+		{#if view !== 'read' || stored.draft || changed}
+			<button type="button" class="d-btn" class:go={stored.draft || changed} disabled={empty || sending || !!conflict || !!queued} onclick={() => editor.open('post')}>
+				{stored.draft ? 'Post' : changed ? 'Update' : 'Who sees it'}
+			</button>
+		{/if}
+	</header>
+	{#if jobs.length}<div class="air going" role="progressbar" aria-label="Files going up" aria-valuenow={Math.round(part * 100)} aria-valuemin="0" aria-valuemax="100" style:width="{Math.max(2, part * 100)}%"></div>{/if}
 	<!-- Said out loud only when something is wrong, not at every save. -->
-	<p class="sr-only" role="status">{stored.draft && phase === 'retrying' ? saveLine : ''}</p>
+	<p class="d-hidden" role="status">{line.bad && !changed ? line.text : ''}</p>
 
 	{#if conflict}
-		<div class="err-banner" role="alert">
+		<div class="trouble" role="alert">
 			<p>
-				{#if conflict.draft === stored.draft}
-					This story was also changed somewhere else, probably on your phone, so saving has stopped here.
-				{:else if conflict.draft}
-					This story was turned back into a draft somewhere else, probably on your phone, so saving has stopped here.
-				{:else}
-					This story has been posted since you opened it, so saving has stopped here.
-				{/if}
+				{#if conflict.draft === stored.draft}This story was also changed somewhere else, probably on your phone, so saving has stopped here.
+				{:else if conflict.draft}This story was taken back somewhere else, probably on your phone, so saving has stopped here.
+				{:else}This story has been posted since you opened it, so saving has stopped here.{/if}
 				Opening the other version drops what you changed here since.
 			</p>
-			<div class="err-actions">
-				<button type="button" onclick={openTheirs}>Open the other version</button>
-				<button type="button" onclick={keepMine}>Keep this one</button>
+			<div class="d-acts">
+				<button type="button" class="d-btn" onclick={openTheirs}>Open the other version</button>
+				<button type="button" class="d-btn" onclick={keepMine}>Keep this one</button>
 			</div>
 		</div>
 	{:else if error}
-		<div class="err-banner" role="alert">
+		<div class="trouble" role="alert">
 			<p>{error}</p>
-			{#if stored.draft ? phase === 'paused' : dirty}
-				<div class="err-actions"><button type="button" onclick={tryAgain}>Try again</button></div>
-			{/if}
+			{#if stored.draft && phase === 'paused'}<div class="d-acts"><button type="button" class="d-btn" onclick={tryAgain}>Try again</button></div>{/if}
 		</div>
 	{/if}
 
-	<header class="editor-head">
-		<div class="title-area">
-			<input
-				class="title-input display"
-				placeholder="Untitled"
-				bind:value={story.title}
-			/>
-			<div class="frontmatter">
-				<label class="inline">
-					<span>Date</span>
-					<input type="date" bind:value={story.date} onblur={() => { if (!story.date) story.date = lastDate; }} />
-				</label>
-				<label class="inline">
-					<span>Location</span>
-					<input bind:value={story.location} placeholder="Lisbon, PT" />
-				</label>
-			</div>
-
-			<fieldset class="status">
-				<legend>Who can see it</legend>
-				<div class="segments">
-					{#each [['draft', 'Draft'], ['private', 'Private'], ['public', 'Public']] as [value, label]}
-						<label class:on={status === value}>
-							<input type="radio" name="status" {value} checked={status === value} onchange={() => setStatus(/** @type {any} */ (value))} />
-							{label}
-						</label>
-					{/each}
-				</div>
-				<p class="status-note">
-					{#if status === 'draft'}
-						{stored.draft ? 'Only you, and it saves itself. Choose Private or Public when you want to post it.' : 'Only you, once you save.'}
-					{:else if stored.draft && status === 'private'}
-						Still a draft. Posting it shows it to the members you've invited.
-					{:else if stored.draft}
-						Still a draft. Once you post it, anyone can read it. Making it private again later can't
-						recall copies of it or its photos that were already fetched or cached.
-					{:else if status === 'private'}
-						Published to the members you've invited.
-					{:else if goingPublic}
-						Anyone, once you save. Making it private again later can't recall copies of it or its
-						photos that were already fetched or cached.
-					{:else}
-						Anyone.
-					{/if}
-				</p>
-			</fieldset>
-
-			<div class="coords">
-				<span class="coords-label">Coords</span>
-				<div class="coords-row">
-					{#if story.coords}
-						<a
-							class="coords-current"
-							href={`https://www.openstreetmap.org/?mlat=${story.coords.lat}&mlon=${story.coords.lon}#map=16/${story.coords.lat}/${story.coords.lon}`}
-							target="_blank"
-							rel="noopener noreferrer"
-							title="Open in OpenStreetMap"
-						>
-							📍 {story.coords.lat.toFixed(6)}, {story.coords.lon.toFixed(6)}
-						</a>
-						<button type="button" class="btn-mini ghost" onclick={clearCoords}>Clear</button>
-					{:else}
-						<span class="coords-empty">No coords. Story won't appear on /map.</span>
-					{/if}
-				</div>
-				{#if photoPlace}
-					<div class="coords-row">
-						<button type="button" class="btn-mini" onclick={usePhotoLocation}>📍 Use the photo's location</button>
-						<span class="coords-empty">{photoPlace.lat.toFixed(4)}, {photoPlace.lon.toFixed(4)}, from a photo in this story</span>
-					</div>
-				{:else if namingPlace}
-					<p class="coords-feedback hint">Looking up the place name…</p>
-				{/if}
-				<div class="coords-row">
-					<input
-						class="coords-input"
-						bind:value={coordsInput}
-						placeholder="39.618852, -104.9039125 or 85FQJ39W+GC"
-						class:invalid={coordsInputError}
-					/>
-					<button
-						type="button"
-						class="btn-mini primary"
-						disabled={!coordsParsed}
-						onclick={applyCoords}
-					>
-						{story.coords ? 'Replace' : 'Set'}
-					</button>
-				</div>
-				{#if coordsParsed}
-					<p class="coords-feedback ok">
-						✓ {coordsParsed.source === 'pluscode' ? 'Plus Code →' : 'lat/lon →'}
-						{coordsParsed.lat.toFixed(6)}, {coordsParsed.lon.toFixed(6)}
-					</p>
-				{:else if coordsInputError}
-					<p class="coords-feedback err">
-						Couldn't parse. Use "lat, lon" (39.62, -104.90) or a full Plus Code like 85FPJ39W+GC.
-					</p>
-				{:else}
-					<p class="coords-feedback hint">
-						Right-click a spot on Google Maps to copy either format.
-					</p>
-				{/if}
-			</div>
-			<label class="block-label">
-				<span>Summary</span>
-				<textarea rows="2" bind:value={story.summary} placeholder="A sentence or two." ></textarea>
-			</label>
-			<label class="block-label tags-label">
-				<span>Tags <span class="optional">separated by commas</span></span>
-				<input bind:value={tagsInput} oninput={applyTags} placeholder="taiwan, trains, food" autocomplete="off" />
-			</label>
-		</div>
-	</header>
-
-	{#if preview}
-		<div class="preview-area">
-			<StoryBlocks blocks={story.blocks} />
-		</div>
+	{#if view === 'read'}
+		<Reading story={{ ...story, ...contentOf(story), coords: story.coords }} {slug} precision={data.precision} />
 	{:else}
-		<div class="grid">
-			<aside class="side">
-				<section class="panel">
-					<h3 class="panel-title">Cover photo</h3>
-					<CoverPicker
-						imageId={story.coverImageId || ''}
-						focus={story.coverFocus ?? { x: 0.5, y: 0.5 }}
-						slug={story.slug}
-						onChange={(id) => (story.coverImageId = id)}
-						onFocusChange={(f) => (story.coverFocus = f)}
-					/>
-				</section>
-			</aside>
-
-			<main class="blocks">
-				{#if story.blocks.length === 0}
-					<div class="blocks-empty hand">No blocks yet. Add the first one below.</div>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<main
+			class="table" class:over
+			ondragover={(e) => { if (hasFiles(e)) { e.preventDefault(); over = true; } }}
+			ondragleave={(e) => { if (!e.currentTarget.contains(/** @type {Node | null} */ (e.relatedTarget))) over = false; }}
+			ondrop={(e) => { over = false; if (!hasFiles(e)) return; e.preventDefault(); take(e.dataTransfer?.files ?? []); }}
+		>
+			<article class="page" aria-label="The story">
+				{#if changed}
+					<div class="d-nudge loud col"><p>You’ve changed this since you posted it. Readers still see the old one.</p><button type="button" class="d-link" onclick={putBack}>Put it back</button></div>
 				{/if}
-				{#each story.blocks as block, i (block.id)}
-					<BlockEditor
-						{block}
-						slug={story.slug}
-						index={i}
-						total={story.blocks.length}
-						onUpdate={(b) => updateBlock(i, b)}
-						onRemove={() => removeBlock(i)}
-						onMove={(d) => moveBlock(i, d)}
-						onUndoable={(did, undo) => offerBlockUndo(block.id, did, undo)}
+				<div class="col title">
+					<h1 class="d-hidden">{story.title?.trim() || 'A story with no title'}</h1>
+					<Grow
+						aria-label="Title" value={story.title ?? ''} placeholder="Title, if it wants one"
+						oninput={(v) => (story.title = v.replace(/\n/g, ' '))}
+						onkeydown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.isComposing) { e.preventDefault(); intoStory(); } }}
 					/>
-				{/each}
+					<div class="facts">
+						<button type="button" class="set" onclick={() => editor.open('details')}><Icon n="date" s={17} /><span>{formatDateShort(story.date || lastDate)}</span></button>
+						<button type="button" class:set={story.location} onclick={() => editor.open('details')}><Icon n="pin" s={17} /><span>{story.location || (story.coords ? 'On the map' : 'Place')}</span></button>
+						<button type="button" class:set={story.coverImageId} onclick={() => editor.open('details')}><Icon n="cover" s={17} /><span>{story.coverImageId ? 'Cover picked' : 'Cover'}</span></button>
+						<button type="button" class:set={story.tags?.length} onclick={() => editor.open('details')}><Icon n="tag" s={17} /><span>{story.tags?.join(', ') || 'Tags'}</span></button>
+					</div>
+					{#if photoPlace && !story.location && !keepPlaceQuiet}
+						<div class="d-nudge"><p>These photos know where they were taken. Nobody sees that unless you say so.</p><div class="d-acts">
+							<button type="button" class="d-link" onclick={() => editor.usePlace(photoPlace)}>Put the story there</button>
+							<button type="button" class="d-link" onclick={() => (keepPlaceQuiet = true)}>Keep it to myself</button>
+						</div></div>
+					{/if}
+				</div>
 
-				<!-- New blocks land at the end, so the buttons that add them live there too. -->
-				<section class="add-row" aria-label="Add a block">
-					<h3 class="panel-title">Add a block</h3>
-					<div class="add-grid">{@render addButtons()}</div>
-				</section>
-			</main>
-		</div>
-
-		<section class="delete-zone">
-			<form method="POST" action="?/delete" bind:this={deleteForm} onsubmit={deleteStory}>
-				<button type="submit" class="btn danger">Delete story</button>
-			</form>
-			<p>Removes the story and every photo, recording and clip in it. This can't be undone.</p>
-		</section>
-	{/if}
-
-	<!-- The region is always here, so what appears in it is announced. -->
-	<div class="undo" role="status">
-		{#if undoable}
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="undo-slip" onpointerenter={() => clearTimeout(undoTimer)} onpointerleave={undoSoonGone} onfocusin={() => clearTimeout(undoTimer)} onfocusout={undoSoonGone}>
-				<span>{undoable.did}</span>
-				<button type="button" class="undo-btn" onclick={takeBack}>Undo</button>
-				<button type="button" class="undo-x" onclick={closeUndo} aria-label="Dismiss">×</button>
-			</div>
+				{#if view === 'arrange'}
+					<div class="col sorting">
+						<div class="d-acts"><p class="d-fact">Drag a row, or use the arrows</p><button type="button" class="d-btn go" onclick={() => show('write')}>Done sorting</button></div>
+						<Arrange />
+					</div>
+				{:else}
+					{#snippet gap(/** @type {number} */ at)}
+						<div class="gap col" class:here={editor.here === at}><button type="button" aria-label="Put something here" onclick={() => { editor.here = at; editor.open('more'); }}><Icon n="more" s={20} /></button></div>
+					{/snippet}
+					{@render gap(0)}
+					{#each story.blocks as block, i (block.id)}
+						<Block {block} index={i} total={story.blocks.length} />
+						{@render gap(i + 1)}
+					{/each}
+					{#if !story.blocks.length}<p class="col d-hand">Words, photos or your voice. Any order.</p>{/if}
+				{/if}
+			</article>
+			<aside class="side" aria-label="The back of the card"><Details onthrow={throwAway} {lastDate} /></aside>
+		</main>
+		{#if view === 'write'}
+			<div class="tray"><div role="toolbar" aria-label="Add to the story">
+				<button type="button" onclick={() => editor.insert([newBlock('text')], 'write')}><Icon n="words" />Words</button>
+				<FilePick class="tool" accept="image/*" multiple onfiles={(list) => editor.addPhotos(list)}><Icon n="photo" />Photos</FilePick>
+				<button type="button" onclick={() => editor.open('voice')}><Icon n="voice" />Voice</button>
+				<button type="button" onclick={() => editor.open('more')}><Icon n="more" />More</button>
+				<span class="cut"></span>
+				<button type="button" disabled={story.blocks.length < 2} onclick={() => show('arrange')}><Icon n="order" />Arrange</button>
+			</div></div>
 		{/if}
-	</div>
-</div>
+	{/if}
+{/if}
 
+{#if editor.sheet}
+	{@const { name, props } = editor.sheet}
+	{#if name === 'more'}<MoreSheet />
+	{:else if name === 'photo'}<PhotoSheet at={props?.at} />
+	{:else if name === 'pile'}<PileSheet block={props?.block} />
+	{:else if name === 'voice'}<VoiceSheet at={props?.at} />
+	{:else if name === 'post'}
+		<PostSheet {stored} start={data.defaultVisibility} members={data.members} {changed} address={stored.draft ? address : ''} onpost={stamp} />
+	{:else if name === 'details'}
+		<Sheet title="The back of the card" onclose={editor.close}>
+			<Details onthrow={() => { editor.close(); throwAway(); }} {lastDate} />
+			{#snippet foot()}<button type="button" class="d-btn go" onclick={editor.close}>Done</button>{/snippet}
+		</Sheet>
+	{/if}
+{/if}
+
+<form method="POST" action="?/delete" bind:this={deleteForm} hidden></form>
+<Slip {slip} raised={view === 'write'} />
 <Ask bind:this={asker} />
 
 <style>
-	.editor { padding-bottom: 4rem; }
-	.bar {
-		position: sticky;
-		top: 0;
-		z-index: 20;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem 1rem;
-		padding: 0.6rem 0;
-		margin-bottom: 1rem;
-		background: var(--color-paper);
-		border-bottom: 1px solid var(--color-pencil-soft);
-	}
-	.state {
-		font-family: var(--font-mono);
-		font-size: 0.72rem;
-		letter-spacing: 0.06em;
-		color: var(--color-pencil);
-	}
-	.state.unsaved { color: var(--color-wax); }
-	.bar-actions { display: flex; gap: 0.5rem; margin-left: auto; }
-	.bar-actions a { text-decoration: none; }
+	.bar { position: sticky; top: 0; z-index: 12; flex: none; display: flex; align-items: center; gap: 6px; min-height: 60px; padding: 0 14px; background: var(--desk); color: var(--cream); }
+	.bar .d-icon { color: var(--cream); }
+	.bar .d-icon:hover { background: var(--desk-2); color: var(--cream); }
+	.bar .d-btn { border-color: var(--desk-line); color: var(--cream); }
+	.bar .d-btn:hover:not(:disabled) { border-color: var(--cream); }
+	.bar .d-btn.go { background: #b3322a; border-color: #b3322a; color: #fff8ea; }
+	.bar .d-btn.go:hover:not(:disabled) { background: #cb4238; border-color: #cb4238; }
+	.state { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; font: 400 14px/1.3 var(--font-mono); color: var(--cream-2); }
+	.state i { width: 10px; height: 10px; border-radius: 50%; background: var(--sky); flex: none; }
+	.state.ok i { background: transparent; border: 2px solid var(--sky); }
+	.state.bad { color: #d9b96a; font-weight: 400; }
+	.state.bad i { background: #d9b96a; border-radius: 2px; transform: rotate(45deg); }
+	button.state { text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+	.going { position: sticky; top: 60px; z-index: 12; height: 5px; margin-bottom: -5px; flex: none; }
 
-	.editor-head {
-		padding-bottom: 1.5rem;
-		border-bottom: 1px dashed var(--color-pencil-soft);
-		margin-bottom: 1.5rem;
-	}
-	.back {
-		font-family: var(--font-mono);
-		font-size: 0.72rem;
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		color: var(--color-pencil);
-		text-decoration: none;
-	}
-	.back:hover { color: var(--color-wax); }
+	.trouble { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 0 14px 14px; padding: 12px 18px; background: #d9b96a; color: #1b1a16; border-radius: 6px; }
+	.trouble p { flex: 1 1 320px; }
+	.trouble .d-btn { border-color: #1b1a16; color: #1b1a16; }
+	.trouble .d-acts { gap: 8px; }
 
-	.title-input {
-		display: block;
-		width: 100%;
-		background: transparent;
-		border: none;
-		font-size: clamp(2rem, 5vw, 3rem);
-		font-family: var(--font-display);
-		font-style: italic;
-		font-weight: 500;
-		color: var(--color-ink);
-		line-height: 1.1;
-		padding: 0.2rem 0;
-		letter-spacing: -0.01em;
+	.table { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); justify-content: center; gap: 22px; padding: 4px 0 130px; }
+	.page { width: 100%; max-width: 820px; margin: 0 auto; padding: 26px 20px 44px; background: var(--color-paper); box-shadow: 0 26px 50px -28px rgba(0, 0, 0, 0.8); overflow-x: clip; }
+	.over .page { outline: 3px dashed #d9b96a; outline-offset: 6px; }
+	.page :global(.col) { max-width: 640px; margin-inline: auto; }
+	.page > :global(.block.full) { margin-inline: -20px; }
+	.page > .d-nudge.loud { margin-bottom: 18px; }
+	.title :global(textarea) {
+		width: 100%; display: block; border: 0; padding: 0; background: transparent; outline: 0;
+		font-family: var(--font-display); font-size: clamp(34px, 6vw, 54px); line-height: 1.04; font-style: italic; font-weight: 500; letter-spacing: -0.022em;
 	}
-	.title-input:focus { outline: none; border-bottom: 2px solid var(--color-wax); }
+	.facts { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 8px 0 6px -9px; }
+	.facts button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; max-width: 240px; padding: 0 9px; border: 0; border-radius: 6px; background: none; cursor: pointer; font: 400 14px/1.3 var(--font-mono); color: var(--color-pencil); }
+	.facts button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.facts button:hover { background: var(--color-paper-deep); color: var(--color-ink); }
+	.facts .set { color: var(--color-ink-soft); }
+	.sorting { padding-top: 18px; }
+	.sorting .d-acts { justify-content: space-between; padding-bottom: 8px; }
 
-	.frontmatter {
-		display: flex; flex-wrap: wrap; gap: 1rem;
-		margin: 0.8rem 0 0.6rem;
-	}
-	.inline {
-		display: inline-flex; align-items: center; gap: 0.5rem;
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--color-pencil);
-	}
-	.inline input {
-		padding: 0.3rem 0.5rem;
-		background: var(--color-paper-deep);
-		border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px;
-		font-family: var(--font-body);
-		font-size: 0.9rem;
-		color: var(--color-ink);
-		letter-spacing: normal;
-		text-transform: none;
-	}
+	.gap { position: relative; height: 30px; display: flex; align-items: center; justify-content: center; }
+	.gap button { position: relative; width: 44px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; background: none; border-radius: 6px; color: var(--color-pencil); opacity: 0.7; cursor: pointer; }
+	.gap button :global(svg) { background: var(--color-paper); border-radius: 50%; }
+	.gap::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed var(--color-wax); opacity: 0; transition: opacity 0.15s; }
+	.gap:hover::before, .gap:focus-within::before, .gap.here::before { opacity: 0.6; }
+	.gap:hover button, .gap button:focus-visible, .gap.here button { opacity: 1; color: var(--color-wax); }
 
-	.status { border: 0; padding: 0; margin: 0.2rem 0 0.8rem; min-width: 0; }
-	.status legend {
-		padding: 0; margin-bottom: 0.35rem;
-		font-family: var(--font-mono); font-size: 0.7rem;
-		letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-pencil);
-	}
-	.segments {
-		display: inline-flex;
-		border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px;
-		overflow: hidden;
-	}
-	.segments label {
-		position: relative;
-		display: inline-flex; align-items: center;
-		min-height: 2.2rem; padding: 0 0.9rem;
-		font-family: var(--font-mono); font-size: 0.72rem;
-		letter-spacing: 0.12em; text-transform: uppercase;
-		color: var(--color-ink); cursor: pointer;
-	}
-	.segments label + label { border-left: 1px solid var(--color-pencil-soft); }
-	.segments label.on { background: var(--color-ink); color: var(--color-paper); }
-	.segments label:focus-within { outline: 2px solid var(--color-wax); outline-offset: -2px; }
-	/* Still a real radio for the keyboard and screen readers, just not drawn. */
-	.segments input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-	.status-note { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--color-pencil); max-width: 40rem; }
+	.tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center; pointer-events: none; }
+	.tray > div { pointer-events: auto; display: flex; margin-bottom: 16px; padding: 4px; background: var(--color-paper); border: 1.5px solid var(--rule); border-radius: 13px; box-shadow: 0 14px 34px -12px rgba(0, 0, 0, 0.65); }
+	.tray button, .tray :global(.tool) { display: flex; align-items: center; gap: 9px; min-height: 50px; padding: 0 17px; border: 0; border-radius: 9px; background: none; font-weight: 600; cursor: pointer; }
+	.tray button:hover:not(:disabled), .tray :global(.tool:hover) { background: var(--color-paper-deep); }
+	.tray button:disabled { opacity: 0.45; cursor: not-allowed; }
+	.tray :global(svg) { color: var(--color-wax); }
+	.cut { width: 1.5px; margin: 8px 4px; background: var(--rule); }
+	.side { display: none; }
 
-	.coords { display: grid; gap: 0.4rem; margin: 0.4rem 0 0.6rem; }
-	.coords-label {
-		font-family: var(--font-mono); font-size: 0.7rem;
-		letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-pencil);
+	@media (min-width: 700px) {
+		.page { padding: 44px 54px 60px; border-radius: 4px; }
+		.page > :global(.block.full) { margin-inline: -54px; }
 	}
-	.coords-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-	.coords-current {
-		font-family: var(--font-mono); font-size: 0.82rem;
-		color: var(--color-ink); text-decoration: none;
-		border-bottom: 1px dotted var(--color-pencil-soft);
-		padding: 0.1rem 0;
+	/* Room for both sides of the card at once. */
+	@media (min-width: 1180px) {
+		.table { grid-template-columns: minmax(0, 820px) 290px; padding-inline: 20px; }
+		.side {
+			display: block; align-self: start; position: sticky; top: 64px; max-height: calc(100dvh - 76px); overflow-y: auto; padding: 4px 6px 40px;
+			color: var(--cream); --color-pencil: var(--cream-2); --color-paper-deep: var(--desk-2); --color-ink: var(--cream); --color-wax: #d9b96a; --wax-hot: #f5efe1; --rule: var(--desk-line);
+		}
+		.side :global(:is(select, input)) { color-scheme: dark; }
+		.tray { padding-right: 312px; }
 	}
-	.coords-current:hover { border-bottom-style: solid; }
-	.coords-empty { font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-pencil); font-style: italic; }
-	.coords-input {
-		flex: 1; min-width: 14rem; padding: 0.35rem 0.55rem;
-		background: var(--color-paper-deep);
-		border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px;
-		font-family: var(--font-mono); font-size: 0.85rem;
-		color: var(--color-ink);
+	@media (max-width: 699px) {
+		.bar { padding: 0 8px; }
+		.bar .d-btn { padding: 0 14px; }
+		.table { padding-bottom: 96px; }
+		.tray > div { width: 100%; margin: 0; padding: 2px 4px calc(2px + env(safe-area-inset-bottom)); border-width: 1.5px 0 0; border-radius: 0; box-shadow: none; }
+		.tray button, .tray :global(.tool) { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 58px; padding: 0; font-size: 14px; font-weight: 500; }
+		.cut { display: none; }
 	}
-	.coords-input.invalid { border-color: var(--color-wax); }
-	.coords-feedback {
-		margin: 0; font-family: var(--font-mono); font-size: 0.72rem;
-		line-height: 1.4;
-	}
-	.coords-feedback.ok { color: var(--color-postmark); }
-	.coords-feedback.err { color: var(--color-wax); }
-	.coords-feedback.hint { color: var(--color-pencil-soft); }
-	.btn-mini {
-		font-family: var(--font-mono); font-size: 0.68rem;
-		letter-spacing: 0.12em; text-transform: uppercase;
-		padding: 0.35rem 0.65rem; border-radius: 2px;
-		border: 1px solid var(--color-ink-soft); background: var(--color-paper);
-		color: var(--color-ink); cursor: pointer;
-	}
-	.btn-mini.primary { background: var(--color-wax); color: var(--color-paper); border-color: var(--color-wax); }
-	.btn-mini.ghost { background: transparent; color: var(--color-pencil); }
-	.btn-mini[disabled] { opacity: 0.4; cursor: not-allowed; }
-
-	.block-label {
-		display: grid; gap: 0.3rem;
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--color-pencil);
-	}
-	.tags-label { margin-top: 0.8rem; }
-	.optional { text-transform: none; letter-spacing: 0; color: var(--color-pencil-soft); }
-	.block-label input,
-	.block-label textarea {
-		padding: 0.55rem 0.7rem;
-		background: var(--color-paper-deep);
-		border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px;
-		font-family: var(--font-body);
-		font-size: 0.95rem;
-		color: var(--color-ink);
-		letter-spacing: normal;
-		text-transform: none;
-		resize: vertical;
-	}
-
-	.btn {
-		padding: 0.5rem 0.9rem;
-		border-radius: 3px;
-		font-family: var(--font-mono);
-		font-size: 0.72rem;
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		cursor: pointer;
-		border: 1px solid transparent;
-	}
-	.btn.primary { background: var(--color-ink); color: var(--color-paper); border-color: var(--color-ink); }
-	.btn.primary:hover:not(:disabled) { background: var(--color-wax); border-color: var(--color-wax); }
-	.btn.primary:disabled { opacity: 0.5; cursor: not-allowed; }
-	.btn.ghost { background: transparent; color: var(--color-ink); border-color: var(--color-pencil-soft); }
-	.btn.ghost:hover { border-color: var(--color-ink); }
-	.btn.danger {
-		background: transparent;
-		color: var(--color-wax);
-		border-color: var(--color-wax);
-	}
-	.btn.danger:hover { background: var(--color-wax); color: var(--color-paper); }
-
-	.grid {
-		display: grid;
-		grid-template-columns: 1fr;
-		gap: 1.5rem;
-	}
-	@media (min-width: 900px) { .grid { grid-template-columns: 18rem 1fr; } }
-
-	.side { display: grid; gap: 1rem; align-content: start; align-self: start; }
-	/* Beside a long story the cover stays in reach, just under the save bar. */
-	@media (min-width: 900px) { .side { position: sticky; top: 4.2rem; } }
-	.panel {
-		background: var(--color-paper-deep);
-		border-radius: 4px;
-		padding: 1rem;
-	}
-	.panel-title {
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		letter-spacing: 0.16em;
-		text-transform: uppercase;
-		color: var(--color-pencil);
-		margin: 0 0 0.7rem;
-	}
-	.add-row {
-		margin-top: 1rem;
-		padding: 1rem;
-		border: 1px dashed var(--color-pencil-soft);
-		border-radius: 4px;
-	}
-	.add-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-		gap: 0.5rem;
-	}
-	.delete-zone {
-		display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem;
-		margin-top: 3rem; padding-top: 1.2rem;
-		border-top: 1px dashed var(--color-wax);
-	}
-	.delete-zone p { margin: 0; font-size: 0.85rem; color: var(--color-pencil); }
-	.add-grid button {
-		padding: 0.6rem 0.4rem;
-		background: var(--color-paper);
-		border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px;
-		font-family: var(--font-body);
-		font-size: 0.85rem;
-		color: var(--color-ink);
-		cursor: pointer;
-		text-align: left;
-	}
-	.add-grid button:hover { border-color: var(--color-ink); }
-
-	.blocks-empty {
-		text-align: center;
-		padding: 3rem 1rem;
-		color: var(--color-pencil);
-		font-size: 1.4rem;
-		background: var(--color-paper-deep);
-		border-radius: 4px;
-	}
-
-	.preview-area {
-		background: var(--color-paper);
-		padding: 2rem 1rem 3rem;
-		border: 1px dashed var(--color-pencil-soft);
-		border-radius: 4px;
-	}
-
-	.err-banner {
-		padding: 0.6rem 1rem;
-		border-radius: 3px;
-		margin-bottom: 1rem;
-		font-family: var(--font-mono);
-		font-size: 0.78rem;
-		letter-spacing: 0.06em;
-	}
-	.err-banner { background: var(--color-wax); color: var(--color-paper); }
-	.err-banner p { margin: 0; line-height: 1.5; }
-	.err-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
-	.err-actions button {
-		min-height: 2.4rem; padding: 0 0.9rem;
-		background: var(--color-paper); color: var(--color-ink);
-		border: 0; border-radius: 3px;
-		font: inherit; cursor: pointer;
-	}
-	.err-actions button:focus-visible { outline: 2px solid var(--color-paper); outline-offset: 2px; }
-
-	.undo {
-		position: fixed; z-index: 30;
-		left: 0; right: 0; bottom: max(1rem, env(safe-area-inset-bottom));
-		display: flex; justify-content: center;
-		pointer-events: none;
-	}
-	.undo-slip {
-		pointer-events: auto;
-		display: flex; align-items: center; gap: 0.3rem;
-		max-width: calc(100vw - 2rem);
-		padding: 0.3rem 0.3rem 0.3rem 1rem;
-		background: var(--color-ink); color: var(--color-paper);
-		border-radius: 4px;
-		box-shadow: 0 6px 20px rgba(27, 26, 22, 0.3);
-	}
-	.undo-slip button {
-		min-height: 2.5rem; min-width: 2.5rem;
-		background: transparent; color: inherit;
-		border: 0; border-radius: 3px; cursor: pointer;
-	}
-	.undo-slip button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-	.undo-btn { padding: 0 0.8rem; font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.08em; text-decoration: underline; text-underline-offset: 0.2em; }
-	.undo-x { font-size: 1.2rem; }
 </style>

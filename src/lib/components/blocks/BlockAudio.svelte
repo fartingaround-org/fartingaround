@@ -11,7 +11,8 @@
 	// the block by id back to its r2Key and streams from R2.
 	const slugFromParent = /** @type {(() => string | undefined) | undefined} */ (getContext('story-slug'));
 	const slug = $derived(slugFromParent?.() ?? page.params.slug);
-	const src = $derived(`/api/stories/${slug}/audio/${block.id}`);
+	const direct = /** @type {((key?: string) => string | undefined) | undefined} */ (getContext('story-media'));
+	const src = $derived(direct?.(block.r2Key) ?? `/api/stories/${slug}/audio/${block.id}`);
 
 	function fmtDuration(/** @type {number | undefined} */ ms) {
 		if (!ms) return '';

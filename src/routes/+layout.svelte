@@ -31,6 +31,9 @@
 		return page.url.pathname === path || (path !== '/' && page.url.pathname.startsWith(path + '/'));
 	};
 
+	// The author's side has a header of its own (admin/+layout.svelte).
+	const backstage = $derived(page.url.pathname === '/admin' || page.url.pathname.startsWith('/admin/'));
+
 	// ── Links that do not fit ────────────────────────────────────────────────
 	// The header is one row. When the links are wider than the room beside the
 	// logo, the last ones fold into a menu behind a button, and come back out
@@ -65,7 +68,7 @@
 		fitCount = n;
 	}
 
-	onMount(() => {
+	$effect(() => {
 		if (!navEl || !measureEl) return;
 		// The row's width changes with the window; the copy's with the fonts.
 		const ro = new ResizeObserver(fit);
@@ -128,6 +131,9 @@
 
 <svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
 
+{#if backstage}
+	{@render children?.()}
+{:else}
 <div class="site">
 	<header class="site-header">
 		<a class="mark" href="/" aria-label={`${data.site.name} — home`}>
@@ -232,6 +238,7 @@
 		</button>
 	</footer>
 </div>
+{/if}
 
 <style>
 	.site { display: grid; grid-template-rows: auto 1fr auto; min-height: 100dvh; }

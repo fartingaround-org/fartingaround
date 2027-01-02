@@ -9,13 +9,15 @@
  *    leave it a draft. It can't post a story, take one back or change who
  *    sees it, whatever its payload says, so half a sentence never goes live.
  */
+import { withoutPending } from './pending.js';
 import { visibilityOf } from './story-access.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * The part of a story that saves by itself while it is a draft: everything
- * but who can see it. Also the body the editor sends.
+ * but who can see it, and nothing that is still on its way up. Also the body
+ * the editor sends.
  * @param {import('./types.js').Story} story
  */
 export function contentOf(story) {
@@ -29,7 +31,7 @@ export function contentOf(story) {
 		coverImageId: story.coverImageId || '',
 		coverFocus: story.coverFocus || { x: 0.5, y: 0.5 },
 		tags: story.tags || [],
-		blocks: story.blocks
+		blocks: withoutPending(story.blocks)
 	};
 }
 
