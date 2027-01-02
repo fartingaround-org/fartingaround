@@ -164,3 +164,43 @@ test('a comment can point at a photo; replies follow it; the pointer shows only 
 	const back = await comments.listComments(db, S, { photoIds: new Set(['img-1']) });
 	assert.equal(back[0].photoId, 'img-1');
 });
+
+test('the owner reads conversations, the latest to be added to first', async () => {
+	const first = await say({ contactId: sam }, 'One');
+	const second = await say({ contactId: ana }, 'Two');
+	await say(owner, 'Back to you, Sam', first);
+	const gone = await say({ contactId: sam }, 'Never mind');
+	await comments.deleteOwnComment(db, gone, { contactId: sam });
+	const { talks, more } = await comments.conversations(db, 10);
+	assert.equal(more, false);
+	assert.deepEqual(talks.map((t) => [t.id, t.name, t.replies.map((r) => r.body)]), [[first, 'Sam', ['Back to you, Sam']], [second, 'Ana', []]]);
+	assert.equal(talks[0].replies[0].byOwner, true);
+	assert.equal((await comments.conversations(db, 1)).more, true);
+});
+
+test('a comment its author took back keeps its place while it has replies, without its words', async () => {
+	const top = await say({ contactId: sam }, 'Oops');
+	await say({ contactId: ana }, 'What was that?', top);
+	await comments.deleteOwnComment(db, top, { contactId: sam });
+	const [t] = (await comments.conversations(db, 10)).talks;
+	assert.deepEqual([t.deleted, t.body, t.replies.length], [true, '', 1]);
+});
+
+test('hidden ones are still there for the owner, marked', async () => {
+	const top = await say({ contactId: sam }, 'Rude');
+	await comments.moderateComment(db, top, 'hide');
+	assert.equal((await comments.conversations(db, 10)).talks[0].hidden, true);
+});
+
+test('new comments are counted from the last look, and a look never goes backwards', async () => {
+	assert.equal(await comments.newComments(db), 0);
+	await say({ contactId: sam }, 'One');
+	await say(owner, 'Mine does not count');
+	const latest = await say({ contactId: ana }, 'Two');
+	assert.equal(await comments.newComments(db), 2);
+	const at = String((await db.get('SELECT created_at FROM comments WHERE id = ?', [latest]))?.created_at);
+	await comments.markCommentsSeen(db, at);
+	assert.equal(await comments.newComments(db), 0);
+	await comments.markCommentsSeen(db, '2020-01-01T00:00:00.000Z');
+	assert.equal(await comments.commentsSeen(db), at);
+});

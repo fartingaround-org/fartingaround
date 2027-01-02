@@ -60,6 +60,15 @@
 	--logo-filter: invert(1) contrast(1.05);
 }
 
+/* A picture the owner chose, in place of the project's drawing. It isn't known
+   to be a drawing, so it is never inverted; on ink it sits on its own bit of
+   paper, or a dark drawing would vanish. */
+.own-picture { --logo-filter: none; --logo-blend: multiply; }
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='paper']) .own-picture { --logo-blend: normal; background: #f5efe1; border-radius: 4px; }
+}
+:root[data-theme='ink'] .own-picture { --logo-blend: normal; background: #f5efe1; border-radius: 4px; }
+
 /* Surfaces that stay light whatever the theme: map tiles are light, and
    Leaflet's popups are white. */
 .paper-island, .leaflet-container {

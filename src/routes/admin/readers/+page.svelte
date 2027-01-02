@@ -1,257 +1,235 @@
 <script>
-	let { data, form } = $props();
-	let contacts = $derived(data.contacts);
-	let copied = $state(false);
+	import { refreshAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import { act } from '#lib/client/act.js';
+	import Sheet from '#lib/components/desk/Sheet.svelte';
+	import Slip, { createSlip } from '#lib/components/desk/Slip.svelte';
+	import Stamp from '#lib/components/desk/Stamp.svelte';
+	import { ago } from '#lib/format.js';
 
-	function when(/** @type {string | null} */ iso) {
-		if (!iso) return 'never';
-		try { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; }
+	/** @type {{ data: import('./$types').PageData }} */
+	let { data } = $props();
+	/** @typedef {import('#lib/server/readers.js').Contact} Contact */
+	const inside = $derived(data.contacts.filter((c) => c.status !== 'banned'));
+	const out = $derived(data.contacts.filter((c) => c.status === 'banned'));
+
+	const SEES = /** @type {const} */ ([
+		['member', 'private', 'Members’ stories too', 'And they can comment'],
+		['commenter', 'public', 'Only what everyone sees', 'But they can comment']
+	]);
+
+	const slip = createSlip();
+	/** @typedef {{ what: 'invite' } | { what: 'link' | 'details' | 'out' | 'remove', who: Contact }} Card */
+	/** The card pulled up over the page. @type {Card | null} */
+	let sheet = $state.raw(null);
+	/** A link just made. It is shown this once. @type {{ name: string, url: string, expiresAt: string } | null} */
+	let made = $state.raw(null);
+	let copied = $state('');
+	let sending = $state(false);
+	let problem = $state('');
+	let name = $state('');
+
+	/** @param {Card} to */
+	function open(to) {
+		problem = copied = '';
+		name = '';
+		made = null;
+		sheet = to;
 	}
-	async function copy(/** @type {string} */ text) {
+	function close() {
+		sheet = null;
+		made = null;
+	}
+	/** @param {string} action @param {Record<string, string>} fields */
+	async function send(action, fields) {
+		if (sending) return null;
+		sending = true;
+		problem = '';
+		const sent = await act(`/admin/readers?/${action}`, fields);
+		if (sent.ok) await refreshAll();
+		else problem = sent.error;
+		sending = false;
+		return sent.ok ? (sent.data ?? {}) : null;
+	}
+	/** Runs the sheet's form. @param {string} action @param {(data: any, f: Record<string, string>) => void} then */
+	const submit = (action, then) => async (/** @type {SubmitEvent & { currentTarget: HTMLFormElement }} */ e) => {
+		e.preventDefault();
+		const f = /** @type {Record<string, string>} */ (Object.fromEntries(new FormData(e.currentTarget)));
+		const answer = await send(action, f);
+		if (answer) then(answer, f);
+	};
+
+	/** @param {Contact} c @param {'member' | 'commenter'} role */
+	async function setRole(c, role) {
+		if (!(await send('role', { id: c.id, role }))) return slip.show(problem);
+		slip.show(role === 'member' ? `${c.displayName} can read members’ stories now.` : `${c.displayName} sees only what everyone sees now.`, () => setRole(c, role === 'member' ? 'commenter' : 'member'));
+	}
+	/** @param {Contact} c */
+	async function letBack(c) {
+		if (!(await send('unban', { id: c.id }))) return slip.show(problem);
+		// Everything that got them in went when they were shut out.
+		open({ what: 'link', who: { ...c, status: 'invited', linkExpiresAt: null } });
+	}
+	async function copy() {
+		if (!made) return;
 		try {
-			await navigator.clipboard.writeText(text);
-			copied = true;
-			setTimeout(() => (copied = false), 2000);
-		} catch { /* the field is selectable; copy by hand */ }
+			await navigator.clipboard.writeText(made.url);
+			copied = 'Copied.';
+		} catch {
+			copied = 'Select it and copy it by hand.';
+		}
 	}
-	/** @param {SubmitEvent} e @param {string} question */
-	function sure(e, question) {
-		if (!confirm(question)) e.preventDefault();
-	}
-	/**
-	 * The one-time link appears inside its person's card, which can be far
-	 * down the page after the form reloads it: bring it into view and select it.
-	 * @param {HTMLElement} node
-	 */
-	function reveal(node) {
-		node.scrollIntoView({ block: 'center' });
-		const input = node.querySelector('input');
-		input?.focus({ preventScroll: true });
-		input?.select();
+	const until = (/** @type {string} */ iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+	/** @param {Contact} c */
+	function seen(c) {
+		if (c.status === 'invited') return c.linkExpiresAt ? `hasn’t used their link yet, good until ${until(c.linkExpiresAt)}` : 'has no link that works';
+		return `${c.lastSeenAt ? `here ${ago(c.lastSeenAt)}` : 'hasn’t been back'}${c.sessions === 0 ? ', signed out' : c.sessions > 1 ? `, on ${c.sessions} devices` : ''}${c.linkExpiresAt ? ', new link not used yet' : ''}`;
 	}
 </script>
 
-<svelte:head><title>Readers — admin</title></svelte:head>
+<svelte:head><title>People · {page.data.site.name}</title></svelte:head>
 
-<header class="header">
-	<h1 class="display">Contact book</h1>
-	<p class="eyebrow">{contacts.length} {contacts.length === 1 ? 'person' : 'people'}</p>
-	<p class="intro">
-		The people you've let in. Each gets in with a link you send them yourself; a link works once.
-		Members can read your private stories and comment. Commenters can only comment on public ones.
-	</p>
-</header>
-
-{#if form?.error && !form?.id}
-	<p class="error" role="alert">{form.error}</p>
-{/if}
-{#if form?.done}
-	<p class="notice" role="status">Contact {form.done}.</p>
-{/if}
-
-<details class="add-wrap" open={!contacts.length || (!!form?.error && !form?.id)}>
-	<summary class="a-btn primary">+ Add someone</summary>
-	<form method="POST" action="?/add" class="add">
-	<div class="row">
-		<label>Name <input name="displayName" required maxlength="80" autocomplete="off" /></label>
-		<label>Access
-			<select name="role">
-				<option value="commenter">Commenter: public stories only</option>
-				<option value="member">Member: private stories too</option>
-			</select>
-		</label>
-	</div>
-	<div class="row">
-		<label>Note to yourself <input name="note" maxlength="500" placeholder="How you know them, how you reach them" autocomplete="off" /></label>
-		<label>Email (optional) <input name="email" type="email" autocomplete="off" /></label>
-	</div>
-	<button type="submit" class="primary">Add to contact book</button>
-	</form>
-</details>
-
-{#if !contacts.length}
-	<p class="empty">Nobody yet. Add someone, then create their link.</p>
-{:else}
-	<ul class="list">
-		{#each contacts as c (c.id)}
-			<li class="card" class:banned={c.status === 'banned'}>
-				<div class="card-head">
-					<h2>{c.displayName}</h2>
-					<span class="badges">
-						<span class="badge role-{c.role}">{c.role}</span>
-						<span class="badge status-{c.status}">{c.status}</span>
-					</span>
-				</div>
-				{#if c.note}<p class="note">{c.note}</p>{/if}
-				<p class="meta">
-					{#if c.status === 'active'}
-						<span>last seen {when(c.lastSeenAt)}</span>
-						<span>· {c.sessions} {c.sessions === 1 ? 'device' : 'devices'} signed in</span>
-						<span>· {c.passkeys} {c.passkeys === 1 ? 'passkey' : 'passkeys'}</span>
-					{:else if c.status === 'invited'}
-						<span>hasn't signed in yet</span>
-					{:else}
-						<span>banned: signed out everywhere, links revoked</span>
-					{/if}
-					{#if c.linkExpiresAt}<span>· link outstanding until {when(c.linkExpiresAt)}</span>{/if}
-				</p>
-
-				{#if form?.error && form?.id === c.id}
-					<p class="error" role="alert">{form.error}</p>
-				{/if}
-
-				{#if form?.link?.id === c.id}
-					<div class="link-box" role="status" {@attach reveal}>
-						<p><strong>Link for {c.displayName}.</strong> Copy it now: it is shown once and can't be retrieved later.</p>
-						<div class="link-row">
-							<input readonly value={form.link.url} onfocus={(e) => e.currentTarget.select()} aria-label="Sign-in link" />
-							<button type="button" onclick={() => copy(form?.link?.url ?? '')}>{copied ? 'Copied' : 'Copy'}</button>
-						</div>
-						<p class="fine">
-							Works once, until {when(form.link.expiresAt)}. Send it over a channel you already use with them.
-						</p>
-					</div>
-				{/if}
-
-				{#if c.status !== 'banned'}
-				<div class="actions">
-						<form method="POST" action="?/link" class="inline"
-							onsubmit={(e) => c.status === 'active' && sure(e, `A new link for ${c.displayName} signs them out of every device and removes their passkeys once they use it. Any earlier link stops working now. Continue?`)}>
-							<input type="hidden" name="id" value={c.id} />
-							<select name="ttlHours" aria-label="Link expires after">
-								<option value="">{c.status === 'invited' ? 'Expires in 7 days' : 'Expires in 24 hours'}</option>
-								<option value="1">1 hour</option>
-								<option value="24">1 day</option>
-								<option value="168">7 days</option>
-								<option value="720">30 days</option>
-							</select>
-							<button type="submit" class="primary">{c.status === 'invited' ? (c.linkExpiresAt ? 'Replace invite link' : 'Create invite link') : 'New sign-in link'}</button>
-						</form>
-				</div>
-				{/if}
-
-				<div class="disclosures">
-				<details class="more" name="card-{c.id}" open={c.status === 'banned'}>
-					<summary>{c.status === 'banned' ? 'More: unban or remove' : 'More: ban or remove'}</summary>
-					<div class="actions">
-					{#if c.status !== 'banned'}
-						<form method="POST" action="?/ban" class="inline"
-							onsubmit={(e) => sure(e, `Ban ${c.displayName}? They are signed out everywhere and their passkeys and links are destroyed.`)}>
-							<input type="hidden" name="id" value={c.id} />
-							<label class="check"><input type="checkbox" name="hideComments" /> hide their comments</label>
-							<button type="submit">Ban</button>
-						</form>
-					{:else}
-						<form method="POST" action="?/unban" class="inline">
-							<input type="hidden" name="id" value={c.id} />
-							<button type="submit">Unban</button>
-						</form>
-					{/if}
-					<form method="POST" action="?/remove" class="inline"
-						onsubmit={(e) => sure(e, `Remove ${c.displayName} from the contact book? This can't be undone.`)}>
-						<input type="hidden" name="id" value={c.id} />
-						<select name="comments" aria-label="What happens to their comments">
-							<option value="placeholder">comments become [deleted]</option>
-							<option value="delete">delete their comments</option>
-						</select>
-						<button type="submit" class="danger">Remove</button>
-					</form>
-					</div>
-					{#if c.status === 'banned'}
-						<p class="fine">Unbanning only lifts the block. They will need a new link to get back in.</p>
-					{/if}
-				</details>
-
-				<details class="edit" name="card-{c.id}">
-					<summary>Edit details</summary>
-					<form method="POST" action="?/save">
-						<input type="hidden" name="id" value={c.id} />
-						<div class="row">
-							<label>Name <input name="displayName" required maxlength="80" value={c.displayName} autocomplete="off" /></label>
-							<label>Access
-								<select name="role" value={c.role}>
-									<option value="commenter">Commenter: public stories only</option>
-									<option value="member">Member: private stories too</option>
-								</select>
-							</label>
-						</div>
-						<div class="row">
-							<label>Note to yourself <input name="note" maxlength="500" value={c.note} autocomplete="off" /></label>
-							<label>Email (optional) <input name="email" type="email" value={c.email ?? ''} autocomplete="off" /></label>
-						</div>
-						<button type="submit">Save</button>
-						<span class="fine">A change of access applies the next time they load a page.</span>
-					</form>
-				</details>
-				</div>
-			</li>
+{#snippet roles(/** @type {'member' | 'commenter'} */ now)}
+	<fieldset class="d-stamps">
+		<legend class="d-hidden">What they can see</legend>
+		{#each SEES as [role, kind, what, and] (role)}
+			<label class="d-pick"><input type="radio" name="role" value={role} checked={role === now} /><span><Stamp {kind} w={44} quiet /><span><b>{what}</b><small>{and}</small></span></span></label>
 		{/each}
-	</ul>
+	</fieldset>
+{/snippet}
+
+{#snippet row(/** @type {Contact} */ c)}
+	<li class="d-row who" class:gone={c.status === 'banned'}>
+		<Stamp kind={c.status === 'banned' ? 'draft' : c.role === 'member' ? 'private' : 'public'} w={44} quiet />
+		<div class="t">
+			<b>{c.displayName}</b>
+			<span class="d-fact">{c.status === 'banned' ? 'Shut out. Can’t sign in' : `${c.role === 'member' ? 'Sees members’ stories' : 'Sees what everyone sees, can comment'}, ${seen(c)}`}</span>
+			{#if c.note}<p class="d-hand">{c.note}</p>{/if}
+		</div>
+		<div class="d-acts">
+			{#if c.status === 'banned'}
+				<button type="button" class="d-link" disabled={sending} onclick={() => letBack(c)}>Let them back in</button>
+				<button type="button" class="d-link" onclick={() => open({ what: 'remove', who: c })}>Take them off the list</button>
+			{:else}
+				<button type="button" class="d-link" disabled={sending} onclick={() => setRole(c, c.role === 'member' ? 'commenter' : 'member')}>{c.role === 'member' ? 'Everyone’s stories only' : 'Make a member'}</button>
+				<button type="button" class="d-link" onclick={() => open({ what: 'link', who: c })}>New link</button>
+				<button type="button" class="d-link" onclick={() => open({ what: 'details', who: c })}>Change</button>
+				<button type="button" class="d-link" onclick={() => open({ what: 'out', who: c })}>Shut out</button>
+			{/if}
+		</div>
+	</li>
+{/snippet}
+
+<div class="d-room">
+	<h1>Who’s let in</h1>
+	<div class="top"><button type="button" class="d-btn go" onclick={() => open({ what: 'invite' })}>Let someone in</button></div>
+	{#if inside.length}
+		<ul class="d-board">{#each inside as c (c.id)}{@render row(c)}{/each}</ul>
+	{:else}
+		<p class="d-none">Nobody yet. Make someone a link and send it however you usually talk.</p>
+	{/if}
+	{#if out.length}
+		<h2>Shut out</h2>
+		<ul class="d-board">{#each out as c (c.id)}{@render row(c)}{/each}</ul>
+	{/if}
+</div>
+
+{#snippet wrong()}{#if problem}<p class="bad" role="alert">{problem}</p>{/if}{/snippet}
+
+{#if sheet && made}
+	<Sheet title="{made.name}’s way in" onclose={close}>
+		<p>Send this to {made.name} however you two usually talk. It works once, until {until(made.expiresAt)}, and you won’t see it again.</p>
+		<div class="linkbox">
+			<input readonly value={made.url} aria-label="Their link" onfocus={(e) => e.currentTarget.select()} />
+			<button type="button" class="d-btn" data-first onclick={copy}>Copy</button>
+		</div>
+		<p class="d-small" role="status">{copied}</p>
+		{#snippet foot()}<button type="button" class="d-btn go" onclick={close}>Done</button>{/snippet}
+	</Sheet>
+{:else if sheet?.what === 'invite'}
+	<Sheet title="Let someone in" onclose={close}>
+		<form id="card" onsubmit={submit('invite', (d, f) => (made = { name: f.displayName.trim(), ...d.link }))}>
+			<label class="d-field"><span>What do you call them?</span><input name="displayName" data-first required maxlength="80" autocomplete="off" value={name} oninput={(e) => (name = e.currentTarget.value)} /></label>
+			{@render roles('member')}
+			{@render wrong()}
+		</form>
+		{#snippet foot()}<button class="d-btn go" form="card" disabled={!name.trim() || sending}>Make their link</button>{/snippet}
+	</Sheet>
+{:else if sheet?.what === 'link'}
+	{@const c = sheet.who}
+	<Sheet title="A new link for {c.displayName}" onclose={close}>
+		<form id="card" onsubmit={submit('link', (d) => (made = { name: c.displayName, ...d.link }))}>
+			<input type="hidden" name="id" value={c.id} />
+			<p>{c.status === 'active' ? 'Once they use it, they’re signed out everywhere else and their passkeys go. Until then nothing changes for them.' : c.linkExpiresAt ? 'The one you sent before stops working now.' : 'It lets them in once. After that, their device remembers them.'}</p>
+			<label class="d-field"><span>Good for</span>
+				<select name="ttlHours" value={c.status === 'active' ? '24' : '168'}><option value="1">An hour</option><option value="24">A day</option><option value="168">A week</option><option value="720">A month</option></select>
+			</label>
+			{@render wrong()}
+		</form>
+		{#snippet foot()}<button class="d-btn go" form="card" data-first disabled={sending}>Make their link</button>{/snippet}
+	</Sheet>
+{:else if sheet?.what === 'details'}
+	{@const c = sheet.who}
+	<Sheet title={c.displayName} onclose={close}>
+		<form id="card" onsubmit={submit('save', close)}>
+			<input type="hidden" name="id" value={c.id} />
+			<label class="d-field"><span>What do you call them?</span><input name="displayName" required maxlength="80" autocomplete="off" value={c.displayName} /><small>It’s on their comments too.</small></label>
+			{@render roles(c.role)}
+			<label class="d-field"><span>A note to yourself</span><input name="note" maxlength="500" autocomplete="off" placeholder="How you know them" value={c.note} /><small>Only you see it.</small></label>
+			<label class="d-field"><span>Email</span><input name="email" type="email" autocomplete="off" value={c.email ?? ''} /><small>For your own memory. Nothing is ever sent to it.</small></label>
+			{@render wrong()}
+		</form>
+		{#snippet foot()}
+			<button type="button" class="d-btn" onclick={() => open({ what: 'remove', who: c })}>Take them off the list</button>
+			<button class="d-btn go" form="card" disabled={sending}>Keep it</button>
+		{/snippet}
+	</Sheet>
+{:else if sheet?.what === 'out'}
+	{@const c = sheet.who}
+	<Sheet title="Shut {c.displayName} out?" onclose={close}>
+		<form id="card" onsubmit={submit('ban', () => { close(); slip.show(`${c.displayName} can’t get in any more.`); })}>
+			<input type="hidden" name="id" value={c.id} />
+			<p>They’re signed out everywhere and any link you sent them stops working. You can let them back in later, with a new link.</p>
+			<label class="tick"><input type="checkbox" name="hideComments" /><span>Hide everything they’ve said, too</span></label>
+			{@render wrong()}
+		</form>
+		{#snippet foot()}
+			<button type="button" class="d-btn" data-first onclick={close}>Leave them be</button>
+			<button class="d-btn go" form="card" disabled={sending}>Shut them out</button>
+		{/snippet}
+	</Sheet>
+{:else if sheet?.what === 'remove'}
+	{@const c = sheet.who}
+	<Sheet title="Take {c.displayName} off the list?" onclose={close}>
+		<form id="card" onsubmit={submit('remove', () => { close(); slip.show(`${c.displayName} is off the list.`); })}>
+			<input type="hidden" name="id" value={c.id} />
+			<p>They can’t get in any more, and your note about them goes. This can’t be undone.</p>
+			<label class="d-field"><span>What they’ve said</span>
+				<select name="comments"><option value="placeholder">Blank it out, and keep other people’s replies</option><option value="delete">Delete it, and every reply to it</option></select>
+			</label>
+			{@render wrong()}
+		</form>
+		{#snippet foot()}
+			<button type="button" class="d-btn" data-first onclick={close}>Keep them</button>
+			<button class="d-btn go" form="card" disabled={sending}>Take them off</button>
+		{/snippet}
+	</Sheet>
 {/if}
+<Slip {slip} />
 
 <style>
-	.header { margin-bottom: 1.4rem; }
-	.intro { color: var(--color-ink-soft); max-width: 44rem; line-height: 1.55; margin: 0.6rem 0 0; }
-	h2 { font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: 1.3rem; margin: 0; }
-	.add, .card {
-		border: 1px solid var(--color-pencil-soft); background: var(--color-paper-deep);
-		border-radius: 4px; padding: 1rem 1.1rem;
-	}
-	.add { margin-top: 0.8rem; display: grid; gap: 0.8rem; }
-	.add-wrap { margin-bottom: 1.6rem; }
-	.add-wrap > summary { list-style: none; width: max-content; }
-	.add-wrap > summary::-webkit-details-marker { display: none; }
-	.add-wrap[open] > summary { background: var(--color-paper); color: var(--color-ink); border-color: var(--color-pencil-soft); }
-	.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.8rem; }
-	label {
-		display: grid; gap: 0.25rem; font-family: var(--font-mono); font-size: 0.68rem;
-		letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-pencil);
-	}
-	input, select {
-		font: inherit; font-family: var(--font-body); font-size: 0.95rem; letter-spacing: 0; text-transform: none;
-		color: var(--color-ink); background: var(--color-paper); border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px; padding: 0.45rem 0.55rem; min-width: 0;
-	}
-	button {
-		font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase;
-		background: var(--color-paper); color: var(--color-ink); border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px; padding: 0.5rem 0.8rem; cursor: pointer; justify-self: start;
-	}
-	button:hover { border-color: var(--color-ink); }
-	button.primary { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
-	button.primary:hover { background: var(--color-wax); border-color: var(--color-wax); }
-	button.danger { color: var(--color-wax); }
-	.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.9rem; }
-	.card { display: grid; gap: 0.6rem; }
-	.card.banned { opacity: 0.8; border-style: dashed; }
-	.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-	.badges { display: flex; gap: 0.4rem; }
-	.badge {
-		font-family: var(--font-mono); font-size: 0.65rem; letter-spacing: 0.14em; text-transform: uppercase;
-		padding: 0.15rem 0.5rem; border-radius: 2px; background: var(--color-paper); color: var(--color-pencil);
-	}
-	.badge.role-member { background: var(--color-postmark); color: var(--color-paper); }
-	.badge.status-banned { background: var(--color-wax); color: var(--color-paper); }
-	.badge.status-active { background: var(--color-stamp); color: var(--color-ink); }
-	.note { margin: 0; color: var(--color-ink-soft); }
-	.meta { margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; color: var(--color-pencil); font-family: var(--font-mono); font-size: 0.72rem; }
-	.actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-	.inline { display: flex; gap: 0.4rem; align-items: center; }
-	.inline select { font-size: 0.8rem; padding: 0.35rem 0.4rem; }
-	.check { display: flex; align-items: center; gap: 0.3rem; text-transform: none; letter-spacing: 0; font-family: var(--font-body); font-size: 0.8rem; }
-	.link-box { border: 1px solid var(--color-postmark); background: var(--color-paper); border-radius: 4px; padding: 0.8rem 0.9rem; display: grid; gap: 0.5rem; }
-	.link-box p { margin: 0; }
-	.link-row { display: flex; gap: 0.5rem; }
-	.link-row input { flex: 1; font-family: var(--font-mono); font-size: 0.8rem; }
-	.fine { color: var(--color-pencil); font-size: 0.82rem; margin: 0; }
-	/* Closed, the two sit side by side; the open one takes the row beneath. */
-	.disclosures { display: flex; flex-wrap: wrap; gap: 0.3rem 1.6rem; align-items: start; }
-	.disclosures details[open] { order: 2; flex: 1 0 100%; }
-	.more .actions { margin-top: 0.7rem; }
-	.more .fine { margin-top: 0.6rem; }
-	.edit summary, .more summary { cursor: pointer; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-pencil); }
-	.edit form { display: grid; gap: 0.8rem; margin-top: 0.8rem; }
-	.error { color: var(--color-wax); margin: 0 0 1rem; }
-	.notice { color: var(--color-postmark); margin: 0 0 1rem; }
-	.empty { padding: 3rem 1rem; text-align: center; color: var(--color-pencil); border: 1px dashed var(--color-pencil-soft); border-radius: 4px; }
+	.top { padding-bottom: 16px; }
+	h2 { padding: 30px 0 12px; color: var(--cream); font-weight: 500; font-size: 25px; }
+	.who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 15px; }
+	.who > :global(svg) { color: var(--color-pencil); }
+	.t { flex: 1 1 260px; min-width: 0; }
+	.who b { display: block; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+	.who .d-hand { padding-top: 3px; overflow-wrap: anywhere; }
+	.gone .t { opacity: 0.8; }
+	.linkbox { display: flex; gap: 8px; padding: 14px 0 8px; }
+	.linkbox input { flex: 1; min-width: 0; min-height: 46px; padding: 0 12px; border: 1.5px solid var(--rule); border-radius: 7px; background: var(--color-paper-deep); color: var(--color-ink); font: 400 15px/1 var(--font-mono); }
+	.tick { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px; font-size: 18px; cursor: pointer; }
+	.tick input { width: 22px; height: 22px; flex: none; accent-color: var(--color-wax); }
+	@media (max-width: 699px) { .who .d-acts { flex-basis: 100%; } }
 </style>

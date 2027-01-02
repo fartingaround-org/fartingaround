@@ -137,7 +137,7 @@
 <div class="site">
 	<header class="site-header">
 		<a class="mark" href="/" aria-label={`${data.site.name} — home`}>
-			<img class="mark-logo" src="/FartingAround.png" alt="" width="56" height="74" />
+			<img class="mark-logo" class:own-picture={data.site.picture} src={data.site.picture || '/FartingAround.png'} alt="" width="56" height="74" />
 			<span class="mark-text">
 				<span class="mark-domain">{mark.main}</span>{#if mark.tld}<span class="mark-tld">{mark.tld}</span>{/if}
 			</span>
@@ -255,6 +255,8 @@
 	.mark-logo {
 		width: 44px;
 		height: auto;
+		max-height: 60px;
+		object-fit: contain;
 		mix-blend-mode: var(--logo-blend, multiply);
 		transform: rotate(-3deg);
 		transition: transform 0.3s ease;

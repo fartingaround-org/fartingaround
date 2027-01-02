@@ -8,9 +8,11 @@ import { getDb } from '#lib/server/db.js';
  * second line for ordinary page views.
  */
 /** @type {import('./$types').LayoutServerLoad} */
-export const load = async ({ locals, url }) => {
+export const load = async ({ locals, url, depends }) => {
 	if (!locals.isAdmin) {
 		throw redirect(303, `/login?next=${encodeURIComponent(url.pathname)}`);
 	}
+	// The comments page asks for this again once it has been looked at.
+	depends('admin:comments');
 	return { newComments: await newComments(await getDb()) };
 };

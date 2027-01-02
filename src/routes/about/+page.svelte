@@ -22,7 +22,7 @@
 
 <article class="about">
 	<header class="header">
-		<img class="spot" src="/FartingAround.png" alt="" width="120" />
+		<img class="spot" class:own-picture={page.data.site.picture} src={page.data.site.picture || '/FartingAround.png'} alt="" width="120" />
 		<p class="eyebrow">About</p>
 		<h1 class="display title">{site.aboutHeadline}</h1>
 	</header>

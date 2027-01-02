@@ -7,7 +7,7 @@
 	import Icon from '#lib/components/desk/Icon.svelte';
 	import Stamp from '#lib/components/desk/Stamp.svelte';
 	import { leaveStart } from '#lib/client/start.js';
-	import { formatDateShort } from '#lib/format.js';
+	import { ago, formatDateShort } from '#lib/format.js';
 	import { imageUrl } from '#lib/image.js';
 	import FilePick from '#lib/components/write/FilePick.svelte';
 
@@ -60,17 +60,6 @@
 	let many = $state(PAGE);
 	const nobody = $derived(!data.any);
 
-	/** @param {string} iso */
-	function ago(iso) {
-		const mins = Math.round((Date.now() - Date.parse(iso)) / 60_000);
-		if (!Number.isFinite(mins)) return '';
-		if (mins < 1) return 'just now';
-		if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
-		const hours = Math.round(mins / 60);
-		if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
-		const days = Math.round(hours / 24);
-		return days === 1 ? 'yesterday' : days < 14 ? `${days} days ago` : `on ${formatDateShort(iso)}`;
-	}
 </script>
 
 <svelte:head><title>Your desk · {page.data.site.name}</title></svelte:head>

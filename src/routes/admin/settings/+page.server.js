@@ -1,9 +1,10 @@
-/** Site-wide choices: the site's own name and words, who sees new stories, the Following list, and comment sections. */
-import { fail } from '@sveltejs/kit';
+/** Everything the owner can choose about their site. Each choice is kept as it is made. */
+import { error, fail } from '@sveltejs/kit';
 import {
 	authorName,
 	commentsMode,
 	defaultVisibility,
+	emailish,
 	followingPublic,
 	locationPrecision,
 	setAuthorName,
@@ -12,12 +13,16 @@ import {
 	setFollowingPublic,
 	setLocationPrecision,
 	setSiteIdentity,
+	setSitePicture,
 	siteIdentity,
-	SITE_DEFAULTS
+	SITE_DEFAULTS,
+	sitePicture,
+	webUrl
 } from '#lib/server/settings.js';
-import { commentsModeOf } from '#lib/story-access.js';
+import { commentsModeOf, visibilityOf } from '#lib/story-access.js';
 import { locationPrecisionOf } from '#lib/location-privacy.js';
 import { config } from '#lib/server/config.js';
+import { deleteImage, getImage, uploadImage } from '#lib/server/images.js';
 import { qrSvg } from '#lib/server/qr.js';
 import { appConnectLink } from '#lib/app-link.js';
 
@@ -41,35 +46,60 @@ export const load = async ({ url }) => ({
 	}
 });
 
+/** What each choice is called in the form, and how it is kept. Answers what is wrong with it, or nothing. */
+const CHOICES = /** @type {Record<string, (v: string) => Promise<string | void>>} */ ({
+	authorName: setAuthorName,
+	visibility: async (v) => (visibilityOf(v) ? setDefaultVisibility(v) : 'Choose everyone or members.'),
+	locationPrecision: async (v) => (locationPrecisionOf(v) ? setLocationPrecision(v) : 'Choose how close the map gets.'),
+	mode: async (v) => (commentsModeOf(v) ? setCommentsMode(v) : 'Choose who sees comments.'),
+	following: async (v) => setFollowingPublic(v !== 'hidden')
+});
+const WORDS = /** @type {const} */ (['name', 'tagline', 'ownerName', 'ownerUrl', 'contactEmail', 'supportUrl', 'supportLabel', 'homeEyebrow', 'homeHeadline', 'homeIntro', 'aboutHeadline', 'about']);
+
+const MAX_PICTURE = 20 * 1024 * 1024;
+
 /** @type {import('./$types').Actions} */
 export const actions = {
-	save: async ({ request }) => {
+	/** Keep whatever was sent, one choice or all of them. Anything not sent stays as it is. */
+	keep: async ({ request }) => {
 		const f = await request.formData();
-		const visibility = f.get('visibility');
-		const mode = commentsModeOf(f.get('mode'));
-		if (visibility !== 'public' && visibility !== 'private') return fail(400, { error: 'Choose public or private.' });
-		if (!mode) return fail(400, { error: 'Choose who can see comments.' });
-		const precision = locationPrecisionOf(f.get('locationPrecision'));
-		if (!precision) return fail(400, { error: 'Choose how precisely locations are shown.' });
-		await setAuthorName(f.get('authorName'));
-		await setSiteIdentity({
-			name: f.get('siteName'),
-			tagline: f.get('tagline'),
-			ownerName: f.get('ownerName'),
-			ownerUrl: f.get('ownerUrl'),
-			contactEmail: f.get('contactEmail'),
-			supportUrl: f.get('supportUrl'),
-			supportLabel: f.get('supportLabel'),
-			homeEyebrow: f.get('homeEyebrow'),
-			homeHeadline: f.get('homeHeadline'),
-			homeIntro: f.get('homeIntro'),
-			aboutHeadline: f.get('aboutHeadline'),
-			about: f.get('about')
-		});
-		await setDefaultVisibility(visibility);
-		await setLocationPrecision(precision);
-		await setFollowingPublic(f.get('following') !== 'hidden');
-		await setCommentsMode(mode);
+		for (const [key, value] of f) {
+			const v = String(value).trim();
+			if ((key === 'ownerUrl' || key === 'supportUrl') && v && !webUrl(v)) return fail(400, { field: key, error: 'A link starts with https:// and has no spaces.' });
+			if (key === 'contactEmail' && v && !emailish(v)) return fail(400, { field: key, error: 'That doesn’t look like an email address.' });
+			if (WORDS.includes(/** @type {any} */ (key))) await setSiteIdentity({ [key]: v });
+			else if (Object.hasOwn(CHOICES, key)) {
+				const wrong = await CHOICES[key](v);
+				if (wrong) return fail(400, { field: key, error: wrong });
+			}
+		}
+		return { saved: true };
+	},
+
+	/** A new picture, or none (the project's own comes back). The one before it is deleted. */
+	picture: async ({ request, locals }) => {
+		if (!locals.isAdmin) throw error(401, 'Unauthorized');
+		const file = (await request.formData()).get('file');
+		const old = await sitePicture();
+		if (!(file instanceof File) || !file.size) {
+			await setSitePicture('');
+		} else {
+			if (file.size > MAX_PICTURE) return fail(400, { field: 'picture', error: 'That one is over 20 MB. Pick a smaller one.' });
+			let id;
+			try {
+				id = (await uploadImage(file, { filename: file.name })).id;
+			} catch (e) {
+				console.error('[site picture] upload failed', e);
+				return fail(400, { field: 'picture', error: 'That file can’t be opened as a picture.' });
+			}
+			const size = await getImage(id);
+			if (!size?.width || !size.height) {
+				await deleteImage(id);
+				return fail(400, { field: 'picture', error: 'That file can’t be opened as a picture.' });
+			}
+			await setSitePicture(id);
+		}
+		if (old) await deleteImage(old);
 		return { saved: true };
 	}
 };

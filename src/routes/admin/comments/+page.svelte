@@ -1,81 +1,179 @@
 <script>
+	import { onMount, tick, untrack } from 'svelte';
+	import { enhance } from '$app/forms';
+	import { invalidate, refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
+	import { act } from '#lib/client/act.js';
+	import Ask from '#lib/components/admin/Ask.svelte';
+	import Grow from '#lib/components/desk/Grow.svelte';
+	import Slip, { createSlip } from '#lib/components/desk/Slip.svelte';
+	import { ago } from '#lib/format.js';
+	import { imageUrl } from '#lib/image.js';
 
-	let { data, form } = $props();
-	// ?hidden narrows the list to comments you've hidden.
-	let hiddenOnly = $derived(page.url.searchParams.has('hidden'));
-	let hiddenCount = $derived(data.comments.filter((/** @type {any} */ c) => c.hidden).length);
-	let comments = $derived(hiddenOnly ? data.comments.filter((/** @type {any} */ c) => c.hidden) : data.comments);
+	/** @type {{ data: import('./$types').PageData }} */
+	let { data } = $props();
+	/** @typedef {import('#lib/server/comments.js').Said} Said */
 
-	function when(/** @type {string} */ iso) {
-		try { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; }
+	// ?hidden shows what has been put out of sight.
+	const hidden = $derived(page.url.searchParams.has('hidden'));
+	/** Hidden ones on their own: a whole conversation if its first comment is hidden, else just the reply. */
+	const away = $derived(
+		data.talks.flatMap((t) => (t.hidden ? [{ ...t, under: '' }] : t.replies.filter((r) => r.hidden).map((r) => ({ ...t, ...r, replies: [], photoId: null, under: t.name || 'you' }))))
+	);
+	const showing = $derived(data.talks.filter((t) => !t.hidden).map((t) => ({ ...t, under: '', replies: t.replies.filter((r) => !r.hidden) })));
+	const list = $derived(hidden ? away : showing);
+
+	/** What was new when the page was opened stays marked while it is open. */
+	const seen = untrack(() => data.seen);
+	const fresh = (/** @type {Said} */ c) => !c.byOwner && !c.hidden && c.createdAt > seen;
+	onMount(async () => {
+		const latest = data.talks.flatMap((t) => [t, ...t.replies]).reduce((max, c) => (c.createdAt > max ? c.createdAt : max), '');
+		if (latest <= seen) return;
+		if (await send('seen', { latest })) await invalidate('admin:comments');
+	});
+
+	const slip = createSlip();
+	/** @type {Ask | undefined} */
+	let asker = $state();
+	let answering = $state('');
+	let words = $state('');
+	let sending = $state(false);
+	/** @type {{ id: string, say: string }} */
+	let problem = $state({ id: '', say: '' });
+
+	/** @param {string} action @param {Record<string, string>} fields */
+	async function send(action, fields) {
+		const sent = await act(`/admin/comments?/${action}`, fields);
+		if (!sent.ok) problem = { id: fields.id ?? '', say: sent.error };
+		return sent.ok;
 	}
-	/** @param {SubmitEvent} e */
-	function sure(e) {
-		if (!confirm('Delete this comment and any replies to it? This cannot be undone.')) e.preventDefault();
+	/** @param {string} id @param {'hide' | 'show'} to */
+	async function put(id, to) {
+		problem = { id: '', say: '' };
+		if (!(await send(to, { id }))) return;
+		await refreshAll();
+		slip.show(to === 'hide' ? 'Hidden. Only you and whoever wrote it can see it.' : 'Showing again.', () => put(id, to === 'hide' ? 'show' : 'hide'));
+	}
+	/** @param {Said} c @param {number} [replies] */
+	async function remove(c, replies = 0) {
+		const go = await asker?.ask({
+			title: 'Delete it for good?',
+			body: `${replies ? `The ${replies === 1 ? 'reply' : `${replies} replies`} under it ${replies === 1 ? 'goes' : 'go'} too. ` : ''}This can’t be undone. Hiding it can.`,
+			yes: 'Delete it', no: 'Keep it', danger: true
+		});
+		if (go && (await send('delete', { id: c.id }))) await refreshAll();
+	}
+	/** @param {string} id */
+	async function answer(id) {
+		answering = id;
+		words = '';
+		problem = { id: '', say: '' };
+		await tick();
+		/** @type {HTMLElement | null} */ (document.querySelector('.answer textarea'))?.focus();
 	}
 </script>
 
-<svelte:head><title>Comments — admin</title></svelte:head>
+<svelte:head><title>Comments · {page.data.site.name}</title></svelte:head>
 
-<header class="header">
-	<h1 class="display">Comments</h1>
-	<p class="eyebrow">{data.comments.length} most recent</p>
-</header>
+{#snippet who(/** @type {Said} */ c)}
+	<b>{c.byOwner ? 'You' : c.name}</b>
+	{#if fresh(c)}<span class="new">New</span>{/if}
+{/snippet}
 
-{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+<div class="d-room">
+	<h1>People said things</h1>
+	<nav class="d-chips" aria-label="Show">
+		<a class="d-chip" href="/admin/comments" aria-current={hidden ? undefined : 'true'}>Showing</a>
+		<a class="d-chip" href="/admin/comments?hidden" aria-current={hidden ? 'true' : undefined}>Hidden{away.length ? ` (${away.length})` : ''}</a>
+	</nav>
+	{#if data.off}<p class="d-none off">Comments are turned off, so nobody sees these but you. <a href="/admin/settings#talking">Change that</a></p>{/if}
 
-<nav class="a-chips" aria-label="Filter comments">
-	<a class="a-chip" href="/admin/comments" aria-current={!hiddenOnly}>All <span class="n">{data.comments.length}</span></a>
-	<a class="a-chip" href="/admin/comments?hidden" aria-current={hiddenOnly}>Hidden <span class="n">{hiddenCount}</span></a>
-	<a class="settings-link" href="/admin/settings">Who sees comments →</a>
-</nav>
+	{#if list.length}
+		<ul class="d-board">
+			{#each list as c (c.id)}
+				<li class="d-row">
+					<div class="said" class:pic={c.photoId}>
+						<div>
+							<p>{@render who(c)} <span class="d-fact">{c.under ? `answering ${c.under} on` : 'on'} <a href="/stories/{c.storySlug}#comment-{c.id}">{c.story}</a>, {ago(c.createdAt)}</span></p>
+							<p class="words" class:gone={c.deleted}>{c.deleted ? 'They took this one back.' : c.body}</p>
+						</div>
+						{#if c.photoId}<img src={imageUrl(c.photoId, { w: 160, h: 160, fit: 'cover', q: 75 })} alt="The one it’s about" loading="lazy" />{/if}
+					</div>
 
-{#if !comments.length}
-	<p class="empty">{hiddenOnly ? 'No hidden comments.' : 'No comments yet.'}</p>
-{:else}
-	<ul class="list">
-		{#each comments as c (c.id)}
-			<li class="card" class:hidden={c.hidden}>
-				<p class="meta">
-					<strong>{c.name}</strong>
-					<span>{c.isReply ? 'replied on' : 'on'} <a href="/stories/{c.storySlug}#comment-{c.id}">{c.storyTitle}</a>{c.photoId ? ' (about a photo)' : ''}</span>
-					<span>· {when(c.createdAt)}</span>
-					{#if c.hidden}<span class="badge">hidden</span>{/if}
-				</p>
-				<p class="body">{c.body}</p>
-				<div class="actions">
-					<form method="POST" action={c.hidden ? '?/show' : '?/hide'}>
-						<input type="hidden" name="id" value={c.id} />
-						<button type="submit">{c.hidden ? 'Show again' : 'Hide'}</button>
-					</form>
-					<form method="POST" action="?/delete" onsubmit={sure}>
-						<input type="hidden" name="id" value={c.id} />
-						<button type="submit" class="danger">Delete</button>
-					</form>
-				</div>
-			</li>
-		{/each}
-	</ul>
-{/if}
+					{#each c.replies as r (r.id)}
+						<div class="reply">
+							<p>{@render who(r)} <span class="d-fact">{ago(r.createdAt)}</span></p>
+							<p class="words">{r.body}</p>
+							{#if !hidden}
+								<div class="d-acts">
+									{#if !r.byOwner}<button type="button" class="d-link" onclick={() => put(r.id, 'hide')}>Hide</button>{/if}
+									<button type="button" class="d-link" onclick={() => remove(r)}>Delete</button>
+								</div>
+							{/if}
+						</div>
+					{/each}
+
+					{#if problem.id === c.id && problem.say}<p class="d-small bad" role="alert">{problem.say}</p>{/if}
+					{#if answering === c.id && !hidden}
+						<form
+							class="answer" method="POST" action="?/reply"
+							use:enhance={() => {
+								sending = true;
+								problem = { id: '', say: '' };
+								return async ({ result }) => {
+									sending = false;
+									if (result.type === 'success') {
+										answering = '';
+										await refreshAll();
+									} else problem = { id: c.id, say: String((result.type === 'failure' && result.data?.error) || 'That didn’t go. What you wrote is still here.') };
+								};
+							}}
+						>
+							<input type="hidden" name="id" value={c.id} />
+							<label class="d-field"><span class="d-hidden">Your reply to {c.byOwner ? 'this' : c.name}</span>
+								<Grow name="body" value={words} maxlength={4000} placeholder={c.byOwner ? 'Say something more' : `Say something back to ${c.name}`} oninput={(v) => (words = v)}
+									onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
+							</label>
+							<div class="d-acts">
+								<button class="d-btn go" disabled={sending || !words.trim()}>Reply</button>
+								<button type="button" class="d-link" onclick={() => (answering = '')}>Never mind</button>
+							</div>
+						</form>
+					{:else}
+						<div class="d-acts">
+							{#if hidden}<button type="button" class="d-link" onclick={() => put(c.id, 'show')}>Show it again</button>
+							{:else}
+								{#if c.out && !data.off && !c.deleted}<button type="button" class="d-link" onclick={() => answer(c.id)}>{c.replies.some((r) => r.byOwner) ? 'Say more' : 'Reply'}</button>{/if}
+								{#if !c.byOwner && !c.deleted}<button type="button" class="d-link" onclick={() => put(c.id, 'hide')}>Hide</button>{/if}
+							{/if}
+							<button type="button" class="d-link" onclick={() => remove(c, c.replies.length)}>Delete</button>
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="d-none">{hidden ? 'Nothing hidden.' : 'Quiet so far.'}</p>
+	{/if}
+	{#if data.more}<p class="rest"><a class="d-chip" href="/admin/comments?many={data.more}{hidden ? '&hidden' : ''}" data-sveltekit-reset="off">Show older ones</a></p>{/if}
+</div>
+<Ask bind:this={asker} />
+<Slip {slip} />
 
 <style>
-	.header { margin-bottom: 1.2rem; }
-	.settings-link { margin-left: auto; align-self: center; font-size: 0.85rem; color: var(--color-pencil); }
-	.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.8rem; }
-	.card { border: 1px solid var(--color-pencil-soft); background: var(--color-paper-deep); border-radius: 4px; padding: 0.8rem 1rem; display: grid; gap: 0.5rem; }
-	.card.hidden { opacity: 0.75; border-style: dashed; }
-	.meta { margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.85rem; color: var(--color-pencil); }
-	.meta strong { color: var(--color-ink); }
-	.body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-ink-soft); }
-	.actions { display: flex; gap: 0.5rem; }
-	.badge { font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.1rem 0.4rem; border-radius: 2px; background: var(--color-wax); color: var(--color-paper); }
-	button {
-		font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase;
-		background: var(--color-paper); color: var(--color-ink); border: 1px solid var(--color-pencil-soft);
-		border-radius: 3px; padding: 0.45rem 0.75rem; cursor: pointer;
-	}
-	button.danger { color: var(--color-wax); }
-	.error { color: var(--color-wax); }
-	.empty { padding: 3rem 1rem; text-align: center; color: var(--color-pencil); border: 1px dashed var(--color-pencil-soft); border-radius: 4px; }
+	.d-chips { padding-bottom: 14px; }
+	.off { padding-bottom: 16px; }
+	.off a { color: #d9b96a; }
+	.said { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+	.said.pic { grid-template-columns: minmax(0, 1fr) 78px; }
+	.said img { width: 78px; height: 78px; object-fit: cover; border-radius: 4px; }
+	b { font-weight: 600; font-size: 19px; }
+	.d-fact a { color: inherit; text-underline-offset: 3px; }
+	.new { display: inline-block; margin: 0 4px; padding: 0 7px; border-radius: 4px; background: #d9b96a; color: #1b1a16; font: 600 13px/20px var(--font-mono); vertical-align: 2px; }
+	.words { padding: 5px 0 2px; max-width: 42em; font-size: 19px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+	.words.gone { font-style: italic; color: var(--color-pencil); }
+	.reply { margin: 12px 0 0; padding: 2px 0 0 16px; border-left: 2px solid var(--rule); }
+	.reply .words { font-size: 18px; }
+	.answer .d-acts { padding-bottom: 4px; }
+	.rest { padding-top: 22px; text-align: center; }
 </style>
